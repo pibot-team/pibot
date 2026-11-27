@@ -3,6 +3,7 @@
 import logging
 
 from app.agent import gap, graph, search
+from app.agent.select import default_selector
 from app.agent.validator import check_trip
 from app.config import settings
 from app.places import all_places
@@ -22,7 +23,8 @@ def default_tools() -> MockToolbox:
 
 
 def plan_trip(req: t.TripRequest, tools: MockToolbox | None = None) -> t.PlanTripOut:
-    return graph.run_planning(req, tools or default_tools())
+    # Anthropic 키가 있으면 LLM 이 장소를 고르고, 없으면 규칙
+    return graph.run_planning(req, tools or default_tools(), default_selector())
 
 
 def replan(req: t.ReplanIn) -> t.ReplanOut:
