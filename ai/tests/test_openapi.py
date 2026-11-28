@@ -18,9 +18,6 @@ def test_committed_specs_match_code():
 def test_backend_tools_spec_has_every_backend_tool():
     paths = export_openapi.backend_tools_app.openapi()["paths"]
     assert set(paths) == {
-        "/internal/tools/travel-time",
-        "/internal/tools/optimize-route",
-        "/internal/tools/weather",
         "/internal/tools/parking",
         "/internal/tools/place-detail",
     }

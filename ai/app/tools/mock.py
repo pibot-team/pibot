@@ -68,8 +68,8 @@ class MockToolbox:
             for h in range(24)
         ])
 
-    def rainy_hours(self, point: t.LatLng) -> set[int]:
-        weather = self.get_weather(t.WeatherIn(point=point, date=dt.date.today()))
+    def rainy_hours(self, point: t.LatLng, date: dt.date | None = None) -> set[int]:
+        weather = self.get_weather(t.WeatherIn(point=point, date=date or dt.date.today()))
         return {h.hour for h in weather.hours if h.rain_prob >= 60 or h.rain_mm >= 1}
 
     def find_parking(self, req: t.ParkingIn) -> t.ParkingOut:

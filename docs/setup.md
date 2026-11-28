@@ -77,9 +77,9 @@ python ../data/scripts/collect_tourapi.py
 
 | 변수 | 어디서 | 쓰는 곳 |
 | --- | --- | --- |
-| `DATA_GO_KR_KEY` | 공공데이터포털 마이페이지 - 일반 인증키. 관광정보·단기예보·출몰시각을 각각 활용신청하면 이 키 하나로 호출 | backend, ai(빈 값 확인) |
+| `DATA_GO_KR_KEY` | 공공데이터포털 마이페이지 - 일반 인증키. 관광정보·단기예보·출몰시각을 각각 활용신청하면 이 키 하나로 호출 | backend, ai(빈 값 확인, 단기예보) |
 | `VISITJEJU_API_KEY` | 비짓제주 오픈API (api.visitjeju.net) | ai |
-| `KAKAO_REST_API_KEY` | 카카오 개발자 - 내 애플리케이션 - REST API 키 | backend |
+| `KAKAO_REST_API_KEY` | 카카오 개발자 - 내 애플리케이션 - REST API 키. 카카오모빌리티 길찾기 | ai |
 | `ANTHROPIC_API_KEY` | Anthropic Console. 월 사용 한도 걸어 두기 | ai |
 | `GEMINI_API_KEY` | Google AI Studio - Get API key. 영업시간 파서 비교용 | ai |
 | `INTERNAL_API_KEY` | 아무 긴 문자열. 둘이 같은 값 | backend, ai |

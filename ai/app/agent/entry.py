@@ -7,14 +7,17 @@ from app.agent.validator import check_trip
 from app.config import settings
 from app.places import all_places
 from app.schemas import tools as t
+from app.tools import real
 from app.tools.mock import MockToolbox
+from app.tools.real import RealToolbox
 
 log = logging.getLogger(__name__)
 
 
 def default_tools() -> MockToolbox:
-    # Spring 도구가 준비되면 HTTP로 호출하는 구현으로 바꾼다
-    return MockToolbox(places=all_places())
+    # 이동시간은 카카오, 날씨는 기상청 (키 있을 때). 장소 상세·주차는 Spring 도구가 준비되면 바꾼다
+    kakao, kma = real.clients()
+    return RealToolbox(kakao, kma, places=all_places())
 
 
 def plan_trip(req: t.TripRequest, tools: MockToolbox | None = None) -> t.PlanTripOut:

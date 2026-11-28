@@ -107,7 +107,7 @@ def build_planning_graph(tools: MockToolbox):
     def validate(state: PlanState) -> dict:
         trip = state["trip"]
         rainy = {
-            day.date: tools.rainy_hours(_center([s.place for s in day.stops]))
+            day.date: tools.rainy_hours(_center([s.place for s in day.stops]), day.date)
             for day in trip.days if day.stops
         }
         return {"violations": check_trip(trip, rainy)}
