@@ -6,6 +6,120 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/internal/tools/travel-time": {
+      "post": {
+        "summary": "두 지점 사이 이동시간과 거리",
+        "operationId": "get_travel_time",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TravelTimeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TravelTimeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/tools/optimize-route": {
+      "post": {
+        "summary": "고른 장소들의 방문 순서와 도착 시각을 정한다",
+        "operationId": "optimize_route",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptimizeRouteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptimizeRouteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/tools/weather": {
+      "post": {
+        "summary": "시간대별 강수확률과 강수량",
+        "operationId": "get_weather",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WeatherIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeatherOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/internal/tools/parking": {
       "post": {
         "summary": "근처 주차장과 걸어가는 시간",
@@ -85,6 +199,35 @@
   },
   "components": {
     "schemas": {
+      "Day": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "stops": {
+            "items": {
+              "$ref": "#/components/schemas/Stop"
+            },
+            "type": "array",
+            "title": "Stops"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/Leg"
+            },
+            "type": "array",
+            "title": "Legs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "stops"
+        ],
+        "title": "Day"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -97,6 +240,40 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HourlyWeather": {
+        "properties": {
+          "hour": {
+            "type": "integer",
+            "title": "Hour"
+          },
+          "rain_prob": {
+            "type": "integer",
+            "title": "Rain Prob"
+          },
+          "rain_mm": {
+            "type": "number",
+            "title": "Rain Mm"
+          },
+          "temp_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temp C"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hour",
+          "rain_prob",
+          "rain_mm"
+        ],
+        "title": "HourlyWeather"
       },
       "Hours": {
         "properties": {
@@ -201,6 +378,30 @@
         ],
         "title": "LatLng"
       },
+      "Leg": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "car",
+              "transit",
+              "walk"
+            ],
+            "title": "Mode",
+            "default": "car"
+          },
+          "minutes": {
+            "type": "integer",
+            "title": "Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minutes"
+        ],
+        "title": "Leg",
+        "description": "stops[i] -> stops[i + 1] 이동."
+      },
       "Notice": {
         "properties": {
           "type": {
@@ -225,6 +426,89 @@
           "text"
         ],
         "title": "Notice"
+      },
+      "OptimizeRouteIn": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "time",
+            "title": "Start At"
+          },
+          "start_point": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LatLng"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_point": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LatLng"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "car",
+              "transit",
+              "walk"
+            ],
+            "title": "Mode",
+            "default": "car"
+          },
+          "stops": {
+            "items": {
+              "$ref": "#/components/schemas/RouteStop"
+            },
+            "type": "array",
+            "title": "Stops"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "start_at",
+          "stops"
+        ],
+        "title": "OptimizeRouteIn",
+        "description": "고른 장소들의 방문 순서와 도착 시각을 정한다."
+      },
+      "OptimizeRouteOut": {
+        "properties": {
+          "day": {
+            "$ref": "#/components/schemas/Day"
+          },
+          "total_travel_minutes": {
+            "type": "integer",
+            "title": "Total Travel Minutes"
+          },
+          "unplaced": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unplaced"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "total_travel_minutes"
+        ],
+        "title": "OptimizeRouteOut"
       },
       "ParkingIn": {
         "properties": {
@@ -314,6 +598,145 @@
           "lots"
         ],
         "title": "ParkingOut"
+      },
+      "Place": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "lat": {
+            "type": "number",
+            "title": "Lat"
+          },
+          "lng": {
+            "type": "number",
+            "title": "Lng"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "indoor": {
+            "type": "string",
+            "enum": [
+              "indoor",
+              "outdoor",
+              "mixed",
+              "unknown"
+            ],
+            "title": "Indoor",
+            "default": "unknown"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Hours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "closed_weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed Weekdays"
+          },
+          "other_closures": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Other Closures"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/Notice"
+            },
+            "type": "array",
+            "title": "Notices"
+          },
+          "parking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parking"
+          },
+          "typical_stay_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typical Stay Minutes"
+          },
+          "fee": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "lat",
+          "lng"
+        ],
+        "title": "Place"
       },
       "PlaceDetail": {
         "properties": {
@@ -500,6 +923,141 @@
         ],
         "title": "PlaceDetailIn"
       },
+      "RouteStop": {
+        "properties": {
+          "place": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "stay_minutes": {
+            "type": "integer",
+            "title": "Stay Minutes"
+          },
+          "fixed_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Start"
+          }
+        },
+        "type": "object",
+        "required": [
+          "place",
+          "stay_minutes"
+        ],
+        "title": "RouteStop"
+      },
+      "Stop": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "place": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "start": {
+            "type": "string",
+            "format": "time",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "time",
+            "title": "End"
+          },
+          "fixed": {
+            "type": "boolean",
+            "title": "Fixed",
+            "default": false
+          },
+          "cost": {
+            "type": "integer",
+            "title": "Cost",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "place",
+          "start",
+          "end"
+        ],
+        "title": "Stop"
+      },
+      "TravelTimeIn": {
+        "properties": {
+          "origin": {
+            "$ref": "#/components/schemas/LatLng"
+          },
+          "dest": {
+            "$ref": "#/components/schemas/LatLng"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "car",
+              "transit",
+              "walk"
+            ],
+            "title": "Mode",
+            "default": "car"
+          },
+          "depart_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depart At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "origin",
+          "dest"
+        ],
+        "title": "TravelTimeIn",
+        "description": "두 지점 사이 이동시간."
+      },
+      "TravelTimeOut": {
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "title": "Minutes"
+          },
+          "distance_km": {
+            "type": "number",
+            "title": "Distance Km"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "api",
+              "cache",
+              "estimate"
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minutes",
+          "distance_km",
+          "source"
+        ],
+        "title": "TravelTimeOut"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -539,6 +1097,40 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WeatherIn": {
+        "properties": {
+          "point": {
+            "$ref": "#/components/schemas/LatLng"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "point",
+          "date"
+        ],
+        "title": "WeatherIn"
+      },
+      "WeatherOut": {
+        "properties": {
+          "hours": {
+            "items": {
+              "$ref": "#/components/schemas/HourlyWeather"
+            },
+            "type": "array",
+            "title": "Hours"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hours"
+        ],
+        "title": "WeatherOut"
       }
     }
   }

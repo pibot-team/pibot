@@ -15,7 +15,8 @@ log = logging.getLogger(__name__)
 
 
 def default_tools() -> MockToolbox:
-    # 이동시간은 카카오, 날씨는 기상청 (키 있을 때). 장소 상세·주차는 Spring 도구가 준비되면 바꾼다
+    # Spring 도구(이동시간·날씨·경로 최적화 등)가 준비되면 HTTP 로 부르는 구현으로 바꾼다.
+    # 그 전까지, 그리고 Spring 도구가 실패할 때는 카카오·기상청을 직접 불러 대신 쓴다 (키 있을 때)
     kakao, kma = real.clients()
     return RealToolbox(kakao, kma, places=all_places())
 
