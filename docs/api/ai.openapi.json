@@ -825,7 +825,8 @@
               "$ref": "#/components/schemas/Violation"
             },
             "type": "array",
-            "title": "Violations"
+            "title": "Violations",
+            "description": "이미 검사한 결과. validate-trip 으로 다시 검사하지 않아도 됨. 비는 장소가 있는 쪽 예보 기준"
           }
         },
         "type": "object",

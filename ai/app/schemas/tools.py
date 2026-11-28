@@ -190,7 +190,12 @@ class ReplanOption(BaseModel):
     label: str
     trip: Trip
     changed_stop_ids: list[str]
-    violations: list[Violation] = Field(default_factory=list)
+    # 이미 검사한 결과. /tools/validate-trip 으로 다시 검사하지 않아도 된다
+    # (비는 장소가 있는 쪽 예보로 본다. validate-trip 은 아직 날짜 단위)
+    violations: list[Violation] = Field(
+        default_factory=list,
+        description="이미 검사한 결과. validate-trip 으로 다시 검사하지 않아도 됨. 비는 장소가 있는 쪽 예보 기준",
+    )
 
 
 class ReplanOut(BaseModel):

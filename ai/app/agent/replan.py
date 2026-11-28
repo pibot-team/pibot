@@ -1,0 +1,502 @@
+"""여행 중 재계획: 비 (#9).
+
+남은 일정을 다시 짠 선택지 2~3개를 만든다.
+- 시간 배치·영업시간·검사는 코드 도구가 한다 (순서 바꾸기, 장소 바꾸기, 장소 찾기)
+- LLM 은 도구를 골라 부르면서 어떤 장소로 바꿀지, 선택지 문구를 정한다
+- 키가 없거나 LLM 이 실패하면 같은 도구를 규칙대로 부른다
+- 이미 시작한 일정과 예약(fixed) 일정은 바꾸지 않는다. 검사 오류가 있는 선택지는 버린다
+"""
+
+import datetime as dt
+import itertools
+import json
+import logging
+from dataclasses import dataclass
+
+from app.agent.rain import rain_warning
+from app.agent.validator import check_day
+from app.config import settings
+from app.hours.calendar import closure_on, hours_on
+from app.schemas import tools as t
+from app.schemas.itinerary import Day, Leg, Place, Stop, Trip, Violation
+from app.tools.mock import DAY_END, MockToolbox, haversine_km, side_of, stay_minutes
+
+log = logging.getLogger(__name__)
+
+# 사용자가 "비 온다"고 알린 시각부터 이만큼은 비로 본다 (예보에 없어도)
+REPORTED_RAIN_HOURS = 2
+MAX_OPTIONS = 3
+# 이보다 많으면 순서를 다 해보지 않는다
+MAX_PERMUTE = 6
+NEARBY_LIMIT = 8
+# "근처"로 찾을 때 이 거리 안에서만
+NEAR_KM = 15
+# 바꿀 후보 순서. 볼거리 먼저, 가게는 뒤로
+CATEGORY_RANK = {"관광지": 0, "문화시설": 0, "레포츠": 1, "쇼핑": 2}
+# 여행 일정에 넣을 곳이 아님 (야영장, 반려동물 시설)
+SKIP_TAGS = {"캠핑", "야영장", "반려동물병원", "애견미용실", "애견호텔", "애견유치원"}
+# 비 올 때 가기 좋은 곳 (TourAPI·비짓제주 태그)
+RAIN_TAGS = {"실내관광지", "비.눈", "박물관", "미술/박물관", "미술관", "전시", "실내"}
+MAX_TURNS = 8
+SIDE_NAME = {"west": "서쪽", "east": "동쪽"}
+
+
+def _m(time: dt.time) -> int:
+    return time.hour * 60 + time.minute
+
+
+def _t(minutes: int) -> dt.time:
+    minutes = min(minutes, 23 * 60 + 59)
+    return dt.time(minutes // 60, minutes % 60)
+
+
+def _point(p: Place) -> t.LatLng:
+    return t.LatLng(lat=p.lat, lng=p.lng)
+
+
+# ---------------------------------------------------------------- 상황
+
+@dataclass
+class Situation:
+    trip: Trip
+    day_index: int
+    now: int  # 분
+    origin: t.LatLng
+    # 이미 시작했거나 지난 일정 (안 바꿈)
+    done: list[Stop]
+    # 남은 일정. fixed 는 시각 그대로
+    todo: list[Stop]
+    # 쪽(west/east)마다 비 오는 시각
+    rainy: dict[str, set[int]]
+    # 지금 있는 실외 일정을 비 때문에 일찍 끝냈는지
+    cut: Stop | None = None
+
+    @property
+    def day(self) -> Day:
+        return self.trip.days[self.day_index]
+
+    @property
+    def movable(self) -> list[Stop]:
+        return [s for s in self.todo if not s.fixed]
+
+    def rainy_at(self, p: Place) -> set[int]:
+        return self.rainy.get(side_of(_point(p)), set())
+
+
+def situation(req: t.ReplanIn, tools: MockToolbox) -> Situation | None:
+    date = req.event.at.date()
+    idx = next((i for i, d in enumerate(req.trip.days) if d.date == date), None)
+    if idx is None:
+        return None
+    day = req.trip.days[idx]
+    now = _m(req.event.at.time())
+    done = [s for s in day.stops if _m(s.start) < now]
+    todo = [s for s in day.stops if _m(s.start) >= now]
+    here = side_of(req.event.location)
+    reported = set(range(req.event.at.hour, req.event.at.hour + REPORTED_RAIN_HOURS))
+    rainy = {}
+    for side, point in (("west", t.LatLng(lat=33.4, lng=126.3)), ("east", t.LatLng(lat=33.4, lng=126.8))):
+        rainy[side] = set(tools.rainy_hours(point, date))
+    rainy[here] = tools.rainy_hours(req.event.location, date) | reported
+    # 실외에 있는데 지금 비가 오면 그 일정은 지금 끝낸다 (시작 시각·장소는 그대로)
+    cut = None
+    if done:
+        cur = done[-1]
+        if (_m(cur.end) > now and not cur.fixed and cur.place.indoor == "outdoor"
+                and req.event.at.hour in rainy.get(side_of(_point(cur.place)), set())):
+            cut = cur.model_copy(update={"end": _t(now)})
+            done[-1] = cut
+    start = max([now] + [_m(s.end) for s in done])
+    return Situation(req.trip, idx, start, req.event.location, done, todo, rainy, cut)
+
+
+# ---------------------------------------------------------------- 검사
+
+def check(sit: Situation, day: Day) -> list[Violation]:
+    """비는 장소가 있는 쪽 예보로 본다 (서쪽에 비, 동쪽은 맑음 같은 경우)."""
+    out = [v for v in check_day(day, None, sit.trip.mode) if v.type != "rain_outdoor"]
+    for stop in day.stops:
+        if sit.cut and stop.id == sit.cut.id:
+            continue  # 비 오기 시작한 지금 끝내므로 비는 안 맞는다
+        rainy = sit.rainy_at(stop.place)
+        hours = range(stop.start.hour, max(stop.end.hour, stop.start.hour + 1))
+        if not any(h in rainy for h in hours):
+            continue
+        if stop.place.indoor == "outdoor":
+            out.append(Violation(type="rain_outdoor", date=day.date, stop_id=stop.id,
+                                 message=f"{stop.place.name}은(는) 실외인데 비 예보 시간대"))
+        elif warning := rain_warning(stop.place.indoor):
+            out.append(Violation(type="rain_outdoor", severity="warning", date=day.date,
+                                 stop_id=stop.id, message=f"{stop.place.name} 비 예보: {warning}"))
+    return out
+
+
+def errors(sit: Situation, day: Day) -> list[Violation]:
+    """바꿀 수 있는 일정의 오류만. 이미 시작한 일정과 예약 자체의 문제(휴무 등)는 재계획으로 못 고친다."""
+    done = {s.id for s in sit.done}
+    fixed = {s.id for s in sit.todo if s.fixed}
+    return [v for v in check(sit, day) if v.severity == "error" and v.stop_id not in done
+            and not (v.stop_id in fixed and v.type != "travel_time")]
+
+
+def rain_conflicts(sit: Situation) -> list[Stop]:
+    ids = {v.stop_id for v in errors(sit, sit.day) if v.type == "rain_outdoor"}
+    return [s for s in sit.movable if s.id in ids]
+
+
+# ---------------------------------------------------------------- 배치
+
+def _stay(item: Stop | Place) -> int:
+    if isinstance(item, Stop):
+        return _m(item.end) - _m(item.start)
+    return stay_minutes(item)
+
+
+def _place(item: Stop | Place) -> Place:
+    return item.place if isinstance(item, Stop) else item
+
+
+def build(sit: Situation, tools: MockToolbox, order: list[Stop | Place]) -> Day | str:
+    """정한 순서대로 시각을 붙인다. 예약은 그 시각에 둔다. 안 되면 이유 문자열."""
+    date = sit.day.date
+    stops = list(sit.done)
+    legs = list(sit.day.legs[: max(0, len(sit.done) - 1)])
+    pos, now = sit.origin, sit.now
+    fixed = sorted((s for s in sit.todo if s.fixed), key=lambda s: s.start)
+
+    def travel(p: Place) -> int:
+        return tools.travel_minutes(pos, p, sit.trip.mode, date, _t(now))
+
+    def add(stop: Stop, minutes: int):
+        nonlocal pos, now
+        if stops:
+            legs.append(Leg(mode=sit.trip.mode, minutes=minutes))
+        stops.append(stop)
+        pos, now = _point(stop.place), _m(stop.end)
+
+    def put_fixed() -> str | None:
+        f = fixed.pop(0)
+        minutes = travel(f.place)
+        if now + minutes > _m(f.start):
+            return f"{f.place.name} 예약 시각({f.start:%H:%M})에 못 감"
+        add(f, minutes)
+        return None
+
+    for item in order:
+        p = _place(item)
+        while True:
+            minutes = travel(p)
+            start = now + minutes
+            today = hours_on(p.hours, date)
+            if closure_on(p.closed_weekdays, p.other_closures, date) or today is False:
+                return f"{p.name} 이날 쉼"
+            if today and start < _m(today.open):
+                start = _m(today.open)
+            end = start + _stay(item)
+            if fixed:
+                back = tools.travel_minutes(p, fixed[0].place, sit.trip.mode, date, _t(end))
+                if end + back > _m(fixed[0].start):
+                    if err := put_fixed():
+                        return err
+                    continue
+            break
+        if end > _m(DAY_END) or (today and not today.contains(_t(start), _t(end))):
+            return f"{p.name} 영업시간 안에 못 들름"
+        if today and today.last_entry and start > _m(today.last_entry):
+            return f"{p.name} 입장 마감 지남"
+        sid = item.id if isinstance(item, Stop) else p.id
+        add(Stop(id=sid, place=p, start=_t(start), end=_t(end), cost=p.fee or 0), minutes)
+    while fixed:
+        if err := put_fixed():
+            return err
+    return Day(date=date, stops=stops, legs=legs)
+
+
+def best_order(sit: Situation, tools: MockToolbox, items: list[Stop | Place]) -> Day | str:
+    """오류 없는 순서 중 이동이 가장 짧은 것. 원래 순서를 먼저 본다."""
+    orders = itertools.permutations(items) if len(items) <= MAX_PERMUTE else [items]
+    best, best_travel, reason = None, None, "남은 일정이 없음"
+    for order in orders:
+        day = build(sit, tools, list(order))
+        if isinstance(day, str):
+            reason = day
+            continue
+        errs = errors(sit, day)
+        if errs:
+            reason = errs[0].message
+            continue
+        total = sum(leg.minutes for leg in day.legs)
+        if best_travel is None or total < best_travel:
+            best, best_travel = day, total
+    return best if best else reason
+
+
+# ---------------------------------------------------------------- 도구
+
+class Workbench:
+    """LLM 과 규칙이 같이 쓰는 도구. 만든 선택지를 id 로 들고 있다."""
+
+    def __init__(self, sit: Situation, tools: MockToolbox):
+        self.sit = sit
+        self.tools = tools
+        self.options: dict[str, Day] = {}
+
+    def _used(self) -> set[str]:
+        return {s.place.id for d in self.sit.trip.days for s in d.stops}
+
+    def find_places(self, near_stop_id: str | None = None, side: str | None = None,
+                    indoor_only: bool = True) -> list[dict]:
+        """바꿀 후보. 식당은 식당끼리, 이날 여는 곳만.
+        실내만 찾을 땐 비 오는 날 태그 먼저. 그다음 원래 장소와 태그가 겹치는 곳 → 볼거리 → 영업시간 아는 곳 → 가까운 순."""
+        sit = self.sit
+        near = next((s for s in sit.todo if s.id == near_stop_id), None)
+        center = _point(near.place) if near else sit.origin
+        meal = near is not None and near.place.category == "음식점"
+        used = self._used()
+        like = set(near.place.tags) if near else set()
+        out = []
+        for p in self.tools.all_places():
+            if p.id in used or (p.category == "음식점") != meal or SKIP_TAGS & set(p.tags):
+                continue
+            if indoor_only and p.indoor != "indoor":
+                continue
+            if side and side_of(_point(p)) != side:
+                continue
+            date = sit.day.date
+            if closure_on(p.closed_weekdays, p.other_closures, date) or hours_on(p.hours, date) is False:
+                continue
+            km = haversine_km(center, _point(p))
+            if not side and km > NEAR_KM:
+                continue
+            out.append((km, p))
+        out.sort(key=lambda x: (not (indoor_only and RAIN_TAGS & set(x[1].tags)),
+                                -len(like & set(x[1].tags)), CATEGORY_RANK.get(x[1].category, 1),
+                                x[1].hours is None, x[0]))
+        return [{"place_id": p.id, "name": p.name, "category": p.category, "indoor": p.indoor,
+                 "side": side_of(_point(p)), "km": round(km, 1),
+                 "hours": "?" if p.hours is None else "ok", "tags": p.tags[:5]}
+                for km, p in out[:NEARBY_LIMIT]]
+
+    def make_option(self, replace: dict[str, str] | None = None) -> dict:
+        """남은 일정에서 replace(stop_id -> place_id)대로 바꾸고 순서를 다시 짠다. 빈 dict 면 순서만."""
+        replace = replace or {}
+        by_id = {p.id: p for p in self.tools.all_places()}
+        movable = {s.id: s for s in self.sit.movable}
+        for sid, pid in replace.items():
+            if sid not in movable:
+                return {"ok": False, "reason": f"{sid}: 바꿀 수 없는 일정 (지났거나 예약)"}
+            if pid not in by_id:
+                return {"ok": False, "reason": f"{pid}: 없는 장소"}
+        items = [by_id[replace[s.id]] if s.id in replace else s for s in self.sit.movable]
+        day = best_order(self.sit, self.tools, items)
+        if isinstance(day, str):
+            return {"ok": False, "reason": day}
+        oid = f"o{len(self.options) + 1}"
+        self.options[oid] = day
+        return {"ok": True, "option_id": oid,
+                "stops": [f"{s.start:%H:%M}-{s.end:%H:%M} {s.place.name}({s.place.indoor})"
+                          for s in day.stops if s not in self.sit.done],
+                "travel_minutes": sum(leg.minutes for leg in day.legs)}
+
+
+# ---------------------------------------------------------------- 규칙
+
+def rule_plan(bench: Workbench, prefs: list[str] | None = None) -> list[tuple[str, str]]:
+    """(option_id, 문구). 순서 바꾸기 / 근처 실내 / 비 안 오는 쪽. 취향은 아직 안 본다."""
+    sit = bench.sit
+    out = []
+    conflicts = rain_conflicts(sit)
+    r = bench.make_option({})
+    if r["ok"]:
+        label = "비 오는 동안 실내부터 가도록 순서 바꾸기" if conflicts else "지금 나와서 다음 일정으로"
+        out.append((r["option_id"], label))
+
+    def swap(side: str | None) -> dict | None:
+        cands = {c.id: [x["place_id"] for x in bench.find_places(c.id, side, indoor_only=side is None)]
+                 for c in conflicts}
+        for k in range(NEARBY_LIMIT):
+            pick, taken = {}, set()
+            for sid, ids in cands.items():
+                free = [i for i in ids if i not in taken]
+                if not free:
+                    return None
+                pick[sid] = free[min(k, len(free) - 1)]
+                taken.add(pick[sid])
+            r = bench.make_option(pick)
+            if r["ok"]:
+                return r
+        return None
+
+    if r := swap(None):
+        out.append((r["option_id"], "비 맞는 곳을 근처 실내로 바꾸기"))
+    here = side_of(sit.origin)
+    other = "east" if here == "west" else "west"
+    # 비 맞는 시간에 저쪽은 비가 안 올 때만
+    hours = {h for c in conflicts for h in range(c.start.hour, max(c.end.hour, c.start.hour + 1))}
+    if not sit.rainy[other] & hours and (r := swap(other)):
+        out.append((r["option_id"], f"비 안 오는 {SIDE_NAME[other]}으로 옮기기"))
+    return out
+
+
+# ---------------------------------------------------------------- LLM
+
+INSTRUCTIONS = """제주 렌터카 여행 중에 비가 와서 남은 일정을 다시 짠다. 여행자가 고를 선택지 2~3개를 만든다.
+
+- 시간 계산·영업시간·검사는 도구가 한다. 시각을 직접 정하지 않는다
+- make_option 은 남은 일정의 순서를 다시 짜고 검사까지 한다. ok=false 면 이유를 보고 다른 후보로 다시 해본다
+- 바꿀 장소는 find_places 결과 안에서만 고른다. 여행자 취향과 원래 장소의 분위기가 비슷한 곳을 우선한다
+- 선택지는 서로 달라야 한다: 순서만 바꾸기 / 근처 실내로 바꾸기 / 비 안 오는 쪽으로 옮기기 중에서
+- 다 만들면 finish 로 option_id 와 한 줄 문구(여행자에게 보일 말, 25자 안쪽)를 낸다
+"""
+
+TOOLS = [
+    {"name": "find_places",
+     "description": "바꿀 후보 장소를 가까운 순으로 찾는다. 같은 종류(식당은 식당)만, 이날 여는 곳만.",
+     "input_schema": {"type": "object", "properties": {
+         "near_stop_id": {"type": "string", "description": "이 일정 근처에서 찾기"},
+         "side": {"type": "string", "enum": ["west", "east"], "description": "이쪽에서만 찾기"},
+         "indoor_only": {"type": "boolean", "description": "실내만 (기본 true)"},
+     }}},
+    {"name": "make_option",
+     "description": "남은 일정에서 replace 대로 장소를 바꾸고 순서·시각을 다시 짠 뒤 검사한다. replace 가 비면 순서만 바꾼다.",
+     "input_schema": {"type": "object", "properties": {
+         "replace": {"type": "object", "additionalProperties": {"type": "string"},
+                     "description": "stop_id -> place_id"},
+     }}},
+    {"name": "finish",
+     "description": "여행자에게 보일 선택지를 낸다 (2~3개).",
+     "input_schema": {"type": "object", "required": ["options"], "properties": {
+         "options": {"type": "array", "items": {"type": "object", "required": ["option_id", "label"],
+                                                "properties": {"option_id": {"type": "string"},
+                                                               "label": {"type": "string"}}}},
+     }}},
+]
+
+
+def _brief(sit: Situation, prefs: list[str]) -> str:
+    lines = [INSTRUCTIONS, f"지금 {_t(sit.now):%H:%M}, {SIDE_NAME[side_of(sit.origin)]}에 있음"]
+    for side, hours in sit.rainy.items():
+        lines.append(f"{SIDE_NAME[side]} 비: " + (", ".join(f"{h}시" for h in sorted(hours)) or "없음"))
+    if prefs:
+        lines.append("취향: " + ", ".join(prefs))
+    lines.append("남은 일정 (id | 시각 | 이름 | 분류 | 실내외 | 예약):")
+    lines += [f"{s.id} | {s.start:%H:%M}-{s.end:%H:%M} | {s.place.name} | {s.place.category or '-'}"
+              f" | {s.place.indoor} | {'예약' if s.fixed else '-'}" for s in sit.todo]
+    if sit.cut:
+        lines.append(f"지금 있는 {sit.cut.place.name}(실외)은 비 때문에 {sit.cut.end:%H:%M}에 끝냄")
+    conflicts = rain_conflicts(sit)
+    lines.append("비 맞는 일정: " + (", ".join(s.id for s in conflicts) or "없음"))
+    return "\n".join(lines)
+
+
+class LLMReplanner:
+    """Claude 가 도구를 골라 부른다. 실패하면 규칙으로."""
+
+    def __init__(self, model: str = "claude-sonnet-5-5", client=None, strict: bool = False):
+        self.model = model
+        self.client = client
+        self.strict = strict
+        self.calls = 0
+        self.usage = {"input": 0, "output": 0}
+
+    def _client(self):
+        if self.client is None:
+            import anthropic
+
+            self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key or None)
+        return self.client
+
+    def __call__(self, bench: Workbench, prefs: list[str]) -> list[tuple[str, str]]:
+        try:
+            return self._loop(bench, prefs)
+        except Exception as e:  # LLM 이 안 되면 규칙으로 (평가는 strict 로 멈춤)
+            if self.strict:
+                raise
+            log.warning("LLM 재계획 실패, 규칙으로: %s", type(e).__name__)
+            return rule_plan(bench)
+
+    def _loop(self, bench: Workbench, prefs: list[str]) -> list[tuple[str, str]]:
+        messages = [{"role": "user", "content": _brief(bench.sit, prefs)}]
+        for _ in range(MAX_TURNS):
+            res = self._client().messages.create(model=self.model, max_tokens=2000,
+                                                 tools=TOOLS, messages=messages)
+            self.calls += 1
+            self.usage["input"] += res.usage.input_tokens
+            self.usage["output"] += res.usage.output_tokens
+            uses = [b for b in res.content if b.type == "tool_use"]
+            if res.stop_reason != "tool_use" or not uses:
+                break
+            messages.append({"role": "assistant", "content": res.content})
+            results = []
+            for use in uses:
+                if use.name == "finish":
+                    opts = (use.input or {}).get("options") or []
+                    return [(o["option_id"], o["label"]) for o in opts
+                            if isinstance(o, dict) and o.get("option_id") in bench.options and o.get("label")]
+                out, is_error = self._run(bench, use.name, use.input or {})
+                results.append({"type": "tool_result", "tool_use_id": use.id,
+                                "content": json.dumps(out, ensure_ascii=False), "is_error": is_error})
+            messages.append({"role": "user", "content": results})
+        log.warning("LLM 재계획이 finish 없이 끝남")
+        return []
+
+    @staticmethod
+    def _run(bench: Workbench, name: str, args: dict) -> tuple[object, bool]:
+        try:
+            if name == "find_places":
+                return bench.find_places(args.get("near_stop_id"), args.get("side"),
+                                         args.get("indoor_only", True)), False
+            if name == "make_option":
+                replace = args.get("replace") or {}
+                if not isinstance(replace, dict):
+                    return {"error": "replace 는 stop_id -> place_id"}, True
+                return bench.make_option({str(k): str(v) for k, v in replace.items()}), False
+        except Exception as e:  # noqa: BLE001  도구 오류는 LLM 에게 돌려준다
+            return {"error": type(e).__name__}, True
+        return {"error": f"없는 도구: {name}"}, True
+
+
+def default_replanner():
+    return LLMReplanner() if settings.anthropic_api_key else None
+
+
+# ---------------------------------------------------------------- 진입
+
+def _changed(before: Day, after: Day) -> list[str]:
+    old = {s.id: (s.place.id, s.start, s.end) for s in before.stops}
+    return [s.id for s in after.stops if old.get(s.id) != (s.place.id, s.start, s.end)]
+
+
+def _keeps_frozen(sit: Situation, day: Day) -> bool:
+    by_id = {s.id: s for s in day.stops}
+    return (day.stops[: len(sit.done)] == sit.done
+            and all(by_id.get(s.id) == s for s in sit.todo if s.fixed))
+
+
+def replan_rain(req: t.ReplanIn, tools: MockToolbox, planner=None, prefs: list[str] | None = None) -> t.ReplanOut:
+    sit = situation(req, tools)
+    if sit is None or not (rain_conflicts(sit) or sit.cut):
+        return t.ReplanOut(options=[])
+    bench = Workbench(sit, tools)
+    options, seen = [], set()
+
+    def take(picked: list[tuple[str, str]]):
+        for oid, label in picked:
+            day = bench.options.get(oid)
+            if len(options) == MAX_OPTIONS or day is None or not _keeps_frozen(sit, day) or errors(sit, day):
+                continue
+            key = tuple((s.place.id, s.start) for s in day.stops)
+            if key in seen:
+                continue
+            seen.add(key)
+            days = list(req.trip.days)
+            days[sit.day_index] = day
+            trip = req.trip.model_copy(update={"days": days})
+            options.append(t.ReplanOption(label=label, trip=trip, changed_stop_ids=_changed(sit.day, day),
+                                          violations=check(sit, day)))
+
+    take((planner or rule_plan)(bench, prefs or []))
+    if planner and len(options) < 2:
+        # LLM 이 낸 것 중 쓸 수 있는 게 모자라면 규칙 선택지로 채운다 (같은 일정은 빼고)
+        take(rule_plan(bench))
+    return t.ReplanOut(options=options)

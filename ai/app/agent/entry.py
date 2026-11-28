@@ -3,6 +3,7 @@
 import logging
 
 from app.agent import gap, graph, search
+from app.agent import replan as replan_
 from app.agent.select import default_selector
 from app.agent.validator import check_trip
 from app.config import settings
@@ -27,8 +28,11 @@ def plan_trip(req: t.TripRequest, tools: MockToolbox | None = None) -> t.PlanTri
     return graph.run_planning(req, tools or default_tools(), default_selector())
 
 
-def replan(req: t.ReplanIn) -> t.ReplanOut:
-    raise NotImplementedError
+def replan(req: t.ReplanIn, tools: MockToolbox | None = None) -> t.ReplanOut:
+    # 지금은 비만. 웨이팅·지연·피곤 등은 아직 501
+    if req.event.type != "rain":
+        raise NotImplementedError
+    return replan_.replan_rain(req, tools or default_tools(), replan_.default_replanner())
 
 
 def fill_gap(req: t.FillGapIn, tools: MockToolbox | None = None) -> t.FillGapOut:

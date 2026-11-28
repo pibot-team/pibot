@@ -1,0 +1,209 @@
+import datetime as dt
+from types import SimpleNamespace
+
+import pytest
+
+from app.agent import entry, graph, replan
+from app.schemas import tools as t
+from app.tools.mock import MockToolbox
+
+AT = dt.datetime(2026, 11, 3, 11, 30)
+WEST = t.LatLng(lat=33.39, lng=126.24)
+
+
+@pytest.fixture(scope="module")
+def trip():
+    # 서쪽 하루: 아르떼(10시, 지남) → 갈치조림(12시, 예약) → 협재(실외) → 한림공원 → 새별오름(실외)
+    req = t.TripRequest(region="jeju", start_date="2026-11-03", end_date="2026-11-03")
+    return graph.run_planning(req, MockToolbox()).trip
+
+
+def rain_req(trip, at=AT, where=WEST):
+    return t.ReplanIn(trip=trip, event=t.TripEvent(type="rain", at=at, location=where))
+
+
+def stops(option):
+    return option.trip.days[0].stops
+
+
+def test_options_fix_rain_and_keep_past_and_fixed(trip):
+    tools = MockToolbox(rain={"west": {13, 14}})
+    out = replan.replan_rain(rain_req(trip), tools)
+    assert 2 <= len(out.options) <= 3
+    before = trip.days[0].stops
+    done = [s for s in before if s.start < AT.time()]
+    fixed = [s for s in before if s.fixed]
+    assert done and fixed
+    for o in out.options:
+        assert [v for v in o.violations if v.severity == "error"] == []
+        assert stops(o)[: len(done)] == done
+        assert all(f in stops(o) for f in fixed)
+        changed = set(o.changed_stop_ids)
+        assert not changed & {s.id for s in done + fixed}
+        assert len(o.trip.days[0].legs) == len(stops(o)) - 1
+
+
+def test_reorder_alone_when_it_is_enough(trip):
+    # 13시에만 비 -> 협재를 한림공원 뒤로 미루면 됨
+    out = replan.replan_rain(rain_req(trip), MockToolbox(rain={"west": {13}}))
+    first = out.options[0]
+    assert first.label.startswith("비 오는 동안 실내부터")
+    before = {s.place.id for s in trip.days[0].stops}
+    assert {s.place.id for s in stops(first)} == before
+
+
+def test_problem_in_fixed_stop_does_not_block_options(trip):
+    # 예약한 점심집이 사실 이날 쉬는 곳 -> 재계획으로 못 고치니 선택지는 그대로 나와야 함
+    day = trip.days[0]
+    closed = [s.model_copy(update={"place": s.place.model_copy(update={"closed_weekdays": [day.date.weekday()]})})
+              if s.fixed else s for s in day.stops]
+    bad = trip.model_copy(update={"days": [day.model_copy(update={"stops": closed})]})
+    out = replan.replan_rain(rain_req(bad), MockToolbox(rain={"west": {13, 14}}))
+    assert len(out.options) >= 2
+
+
+def test_leave_outdoor_stop_now_when_rain_starts_there(trip):
+    # 협재(실외, 13:11~14:11)에 있는데 13:30에 비 -> 협재는 13:30에 끝, 나머지는 다시 짬
+    hyeopjae = next(s for s in trip.days[0].stops if s.place.name == "협재해수욕장")
+    at = dt.datetime(2026, 11, 3, 13, 30)
+    out = replan.replan_rain(rain_req(trip, at=at), MockToolbox(rain={"west": {13, 14}}))
+    assert out.options
+    for o in out.options:
+        cut = next(s for s in stops(o) if s.id == hyeopjae.id)
+        assert (cut.start, cut.end) == (hyeopjae.start, dt.time(13, 30))
+        assert hyeopjae.id in o.changed_stop_ids
+        assert [v for v in o.violations if v.severity == "error"] == []
+
+
+def test_indoor_or_dry_current_stop_is_not_cut(trip):
+    # 한림공원(반반)에 있을 때는 그대로, 비 없는 쪽 실외도 그대로
+    hallim = next(s for s in trip.days[0].stops if s.place.name == "한림공원")
+    at = dt.datetime.combine(trip.days[0].date, hallim.start) + dt.timedelta(minutes=10)
+    sit = replan.situation(rain_req(trip, at=at), MockToolbox(rain={"west": {14, 15}}))
+    assert sit.cut is None and sit.done[-1] == hallim
+    hyeopjae = next(s for s in trip.days[0].stops if s.place.name == "협재해수욕장")
+    at = dt.datetime.combine(trip.days[0].date, hyeopjae.start) + dt.timedelta(minutes=10)
+    sit = replan.situation(rain_req(trip, at=at, where=t.LatLng(lat=33.4, lng=126.8)), MockToolbox())
+    assert sit.cut is None
+
+
+def test_no_rain_conflict_gives_no_options(trip):
+    # 실외 일정이 비 시간과 안 겹침
+    out = replan.replan_rain(rain_req(trip, at=dt.datetime(2026, 11, 3, 17, 30)), MockToolbox())
+    assert out.options == []
+
+
+def test_dry_side_option_only_when_other_side_is_dry(trip):
+    dry = replan.replan_rain(rain_req(trip), MockToolbox(rain={"west": {13, 14}}))
+    assert any("동쪽" in o.label for o in dry.options)
+    wet = replan.replan_rain(rain_req(trip), MockToolbox(rain={"west": {13, 14}, "east": {13, 14}}))
+    assert not any("동쪽" in o.label for o in wet.options)
+
+
+def test_reported_rain_counts_even_without_forecast(trip):
+    # 예보는 없지만 사용자가 13시에 비 온다고 알림 -> 13~14시 실외는 피한다
+    out = replan.replan_rain(rain_req(trip, at=dt.datetime(2026, 11, 3, 13, 0)), MockToolbox())
+    assert out.options
+    for o in out.options:
+        for s in stops(o):
+            if s.start >= dt.time(13) and s.place.indoor == "outdoor":
+                assert s.start.hour >= 13 + replan.REPORTED_RAIN_HOURS
+
+
+def test_cannot_replace_past_or_fixed_stop(trip):
+    sit = replan.situation(rain_req(trip), MockToolbox(rain={"west": {13, 14}}))
+    bench = replan.Workbench(sit, MockToolbox(rain={"west": {13, 14}}))
+    some = bench.find_places()[0]["place_id"]
+    for s in sit.done + [s for s in sit.todo if s.fixed]:
+        assert bench.make_option({s.id: some})["ok"] is False
+
+
+def test_find_places_same_kind_and_not_in_trip(trip):
+    sit = replan.situation(rain_req(trip), MockToolbox(rain={"west": {13, 14}}))
+    bench = replan.Workbench(sit, MockToolbox())
+    used = {s.place.id for s in trip.days[0].stops}
+    outdoor = next(s for s in sit.movable if s.place.indoor == "outdoor")
+    found = bench.find_places(outdoor.id)
+    assert found and all(f["indoor"] == "indoor" and f["category"] != "음식점" for f in found)
+    assert not used & {f["place_id"] for f in found}
+
+
+def test_other_events_not_ready(trip):
+    req = t.ReplanIn(trip=trip, event=t.TripEvent(type="waiting", at=AT, location=WEST, minutes=40))
+    with pytest.raises(NotImplementedError):
+        entry.replan(req, MockToolbox())
+
+
+# ---------------------------------------------------------------- LLM
+
+def _use(name, args, uid="u"):
+    return SimpleNamespace(type="tool_use", id=uid, name=name, input=args)
+
+
+class FakeClient:
+    """messages.create 흉내. 정해둔 응답을 차례로 돌려주고, 받은 요청을 남긴다."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.requests = []
+        self.messages = self
+
+    def create(self, **kw):
+        # messages 는 이후에 늘어나므로 그때 모습을 복사해 둔다
+        self.requests.append({**kw, "messages": list(kw["messages"])})
+        step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        content = step(kw) if callable(step) else step
+        return SimpleNamespace(stop_reason="tool_use", content=content,
+                               usage=SimpleNamespace(input_tokens=10, output_tokens=5))
+
+
+def _last_result(kw):
+    import json
+    return json.loads(kw["messages"][-1]["content"][0]["content"])
+
+
+def test_llm_picks_replacement_and_writes_label(trip):
+    tools = MockToolbox(rain={"west": {13, 14}})
+    conflict = "jeju-013"
+    client = FakeClient([
+        [_use("find_places", {"near_stop_id": conflict}, "u1")],
+        # 찾은 것 중 첫 번째로 바꿔 본다
+        lambda kw: [_use("make_option", {"replace": {conflict: _last_result(kw)[0]["place_id"]}}, "u2")],
+        [_use("finish", {"options": [{"option_id": "o1", "label": "협재 대신 실내 전시"}]}, "u3")],
+    ])
+    llm = replan.LLMReplanner(client=client)
+    out = replan.replan_rain(rain_req(trip), tools, llm)
+    assert out.options[0].label == "협재 대신 실내 전시"
+    # 하나만 내서 규칙 선택지로 채움
+    assert len(out.options) >= 2
+    assert llm.calls == 3
+    assert "협재" in client.requests[0]["messages"][0]["content"]
+    for o in out.options:
+        assert [v for v in o.violations if v.severity == "error"] == []
+
+
+def test_llm_unknown_option_and_bad_tool_are_handled(trip):
+    tools = MockToolbox(rain={"west": {13, 14}})
+    client = FakeClient([
+        [_use("drop_everything", {}, "u1")],
+        lambda kw: [_use("finish", {"options": [{"option_id": "o99", "label": "없는 선택지"}]}, "u2")],
+    ])
+    out = replan.replan_rain(rain_req(trip), tools, replan.LLMReplanner(client=client))
+    assert "없는 도구" in str(client.requests[1]["messages"][-1]["content"][0]["content"])
+    assert out.options and all(o.label != "없는 선택지" for o in out.options)
+
+
+def test_llm_error_falls_back_to_rules(trip):
+    tools = MockToolbox(rain={"west": {13, 14}})
+    out = replan.replan_rain(rain_req(trip), tools, replan.LLMReplanner(client=FakeClient([RuntimeError("down")])))
+    rules = replan.replan_rain(rain_req(trip), tools)
+    assert [o.label for o in out.options] == [o.label for o in rules.options]
+
+
+def test_llm_error_raises_when_strict(trip):
+    tools = MockToolbox(rain={"west": {13, 14}})
+    llm = replan.LLMReplanner(client=FakeClient([RuntimeError("down")]), strict=True)
+    with pytest.raises(RuntimeError):
+        replan.replan_rain(rain_req(trip), tools, llm)
