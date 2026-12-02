@@ -33,12 +33,14 @@ def kakao_reply(code=0, sec=1500):
 def test_kakao_minutes_with_parking_and_cache():
     c, seen = client(kakao_reply(sec=1500))
     kakao = KakaoDirections("k", c)
-    assert kakao.minutes(JEJU, SEOGWIPO, DAY, dt.time(10, 20)) == 25 + 5
+    # 지난 날짜는 다음 주로 바뀌므로 테스트는 늘 앞으로의 날짜로
+    future = dt.date.today() + dt.timedelta(days=3)
+    assert kakao.minutes(JEJU, SEOGWIPO, future, dt.time(10, 20)) == 25 + 5
     # 같은 시간대면 다시 묻지 않는다
-    assert kakao.minutes(JEJU, SEOGWIPO, DAY, dt.time(10, 50)) == 30
+    assert kakao.minutes(JEJU, SEOGWIPO, future, dt.time(10, 50)) == 30
     assert len(seen) == 1
     assert seen[0].headers["Authorization"] == "KakaoAK k"
-    assert seen[0].url.params["departure_time"] == "202612011000"
+    assert seen[0].url.params["departure_time"] == f"{future:%Y%m%d}1000"
 
 
 def test_kakao_no_road_and_same_place():
