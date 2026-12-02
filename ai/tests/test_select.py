@@ -53,7 +53,7 @@ def test_llm_picks_from_candidates_only():
         # 마지막 후보들을 고르고, 없는 id 하나를 섞는다
         return {START.isoformat(): ["없는-id", *sights[-4:], meals[-1]]}
 
-    sel = LLMSelector(client=FakeClient(pick))
+    sel = LLMSelector(ordered=False, client=FakeClient(pick))
     out = run_planning(req(), MockToolbox(), sel, max_replan=0)
     ids = [s.place.id for s in out.trip.days[0].stops]
     assert "없는-id" not in ids
@@ -62,7 +62,7 @@ def test_llm_picks_from_candidates_only():
 
 
 def test_fills_with_rules_when_llm_picks_too_few():
-    sel = LLMSelector(client=FakeClient(lambda text: {START.isoformat(): []}))
+    sel = LLMSelector(ordered=False, client=FakeClient(lambda text: {START.isoformat(): []}))
     llm = run_planning(req(), MockToolbox(), sel, max_replan=0)
     rule = run_planning(req(), MockToolbox(), rule_select, max_replan=0)
     assert [s.place.id for s in llm.trip.days[0].stops] == [s.place.id for s in rule.trip.days[0].stops]
@@ -73,7 +73,7 @@ def test_llm_error_falls_back_to_rules():
     class Broken:
         messages = None
 
-    out = run_planning(req(), MockToolbox(), LLMSelector(client=Broken()), max_replan=0)
+    out = run_planning(req(), MockToolbox(), LLMSelector(ordered=False, client=Broken()), max_replan=0)
     assert out.trip.days[0].stops
 
 
@@ -86,7 +86,7 @@ def outdoor_ids(text):
 
 def test_rain_puts_indoor_candidates_first():
     client = FakeClient(lambda text: {START.isoformat(): []})
-    run_planning(req(), MockToolbox(rain={"west": set(range(9, 20))}), LLMSelector(client=client),
+    run_planning(req(), MockToolbox(rain={"west": set(range(9, 20))}), LLMSelector(ordered=False, client=client),
                  max_replan=0)
     rows = [line.split(" | ") for line in client.prompts[0].splitlines() if line.count(" | ") == 6]
     indoor = [r[3] for r in rows if r[2] != "음식점"]
@@ -97,7 +97,7 @@ def test_rain_and_feedback_reach_the_prompt():
     # 서쪽 하루 종일 비. 일부러 실외만 고르면 검사에 걸려서 다시 고르게 된다
     client = FakeClient(lambda text: {START.isoformat(): outdoor_ids(text)[:4]
                                       + candidate_ids(text, "식당 후보:")[:1]})
-    run_planning(req(), MockToolbox(rain={"west": set(range(9, 20))}), LLMSelector(client=client))
+    run_planning(req(), MockToolbox(rain={"west": set(range(9, 20))}), LLMSelector(ordered=False, client=client))
     assert "비 예보: 9시~20시" in client.prompts[0]
     assert len(client.prompts) > 1
     assert "문제:" in client.prompts[1] and "유지:" in client.prompts[1]

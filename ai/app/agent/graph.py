@@ -6,6 +6,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from app.agent.order import arrange_in_order
 from app.agent.rain import RAIN_ORDER
 from app.agent.search import search_places
 from app.agent.select import DayAsk, Selector, rule_select
@@ -55,6 +56,8 @@ class PlanState(TypedDict):
     free_only: bool  # 예산 넘은 뒤로는 무료 장소로만 다시 채운다
     # 다시 고를 때 날짜별로 알려 줄 문제 (검사 결과, 넣지 못한 장소)
     feedback: dict[dt.date, list[str]]
+    # 순서 모드에서 순서대로 넣다가 못 넣은 장소. 있으면 빼고 다시 고른다
+    unplaced: set[str]
 
 
 def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
@@ -111,11 +114,22 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
             picks[ask.date] = day
         return {"picks": picks}
 
+    # LLM 이 순서까지 정하면 그 순서 그대로 시각만 붙인다. 아니면 가까운 곳부터
+    ordered = getattr(selector, "ordered", False)
+
     def arrange(state: PlanState) -> dict:
         req = state["req"]
         days = []
         feedback: dict[dt.date, list[str]] = {}
+        unplaced: set[str] = set()
         for date, chosen in state["picks"].items():
+            if ordered:
+                day, skipped = arrange_in_order(tools, date, DAY_START, chosen, req.start_point, req.mode)
+                days.append(day)
+                for p, why in skipped:
+                    feedback.setdefault(date, []).append(f"이 순서로는 {p.name} 못 넣음: {why}")
+                    unplaced.add(p.id)
+                continue
             stops = [
                 t.RouteStop(place=p, stay_minutes=stay_minutes(p),
                             fixed_start=LUNCH_AT if p.category in MEAL_CATEGORIES else None)
@@ -132,7 +146,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
                     f"시간·영업시간이 안 맞아 넣지 못함: {', '.join(names)}")
         trip = Trip(region=req.region, start_date=req.start_date, end_date=req.end_date,
                     mode=req.mode, budget=req.budget, days=days)
-        return {"trip": trip, "feedback": feedback}
+        return {"trip": trip, "feedback": feedback, "unplaced": unplaced}
 
     def validate(state: PlanState) -> dict:
         trip = state["trip"]
@@ -147,7 +161,8 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
 
     def fix(state: PlanState) -> dict:
         excluded = set(state["excluded"])
-        picks = dict(state["picks"])
+        # 순서 때문에 못 넣은 곳은 장소 탓이 아니라서 제외하지 않고 일정에서만 뺀다 (순서 바꿔 다시 고를 수 있게)
+        picks = {d: [p for p in ps if p.id not in state["unplaced"]] for d, ps in state["picks"].items()}
         free_only = state["free_only"]
         feedback = {d: list(msgs) for d, msgs in state["feedback"].items()}
         for v in state["violations"]:
@@ -176,7 +191,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
 
     def route(state: PlanState) -> str:
         errors = [v for v in state["violations"] if v.severity == "error"]
-        if not errors or state["attempts"] >= max_replan:
+        if (not errors and not state["unplaced"]) or state["attempts"] >= max_replan:
             return END
         return "fix"
 
@@ -198,7 +213,7 @@ def run_planning(req: t.TripRequest, tools: MockToolbox, selector: Selector = ru
     graph = build_planning_graph(tools, selector, max_replan, rounds)
     state = graph.invoke({
         "req": req, "picks": {}, "excluded": set(), "trip": None,
-        "violations": [], "attempts": 0, "free_only": False, "feedback": {},
+        "violations": [], "attempts": 0, "free_only": False, "feedback": {}, "unplaced": set(),
     })
     return t.PlanTripOut(trip=state["trip"], violations=state["violations"])
 
