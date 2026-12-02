@@ -21,7 +21,7 @@ def _minutes_between(a: dt.datetime, b: dt.datetime) -> int:
 
 def fill_gap(req: t.FillGapIn, tools: MockToolbox) -> t.FillGapOut:
     available = _minutes_between(req.now, req.until)
-    raining = req.now.hour in tools.rainy_hours(req.location)
+    raining = req.now.hour in tools.rainy_hours(req.location, req.now.date())
     next_place = req.next_stop.place if req.next_stop else None
     exclude = set(req.exclude_ids) | ({next_place.id} if next_place else set())
 

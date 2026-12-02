@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     gemini_api_key: str = ""
     database_url: str = ""
+    kakao_rest_api_key: str = ""
 
     # Spring 백엔드 주소와 서버 간 호출용 키
     backend_url: str = "http://localhost:8080"

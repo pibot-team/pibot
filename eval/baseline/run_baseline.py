@@ -275,7 +275,7 @@ def with_legs(trip: Trip, tools: MockToolbox, kakao: "KakaoTravel | None" = None
 
 
 def score_trip(trip: Trip, tools: MockToolbox) -> list:
-    rainy = {d.date: tools.rainy_hours(_center([s.place for s in d.stops])) for d in trip.days if d.stops}
+    rainy = {d.date: tools.rainy_hours(_center([s.place for s in d.stops]), d.date) for d in trip.days if d.stops}
     return check_trip(trip, rainy)
 
 
