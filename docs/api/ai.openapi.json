@@ -77,6 +77,62 @@
         }
       }
     },
+    "/agent/understand": {
+      "post": {
+        "summary": "채팅 한 줄을 상황으로 알아듣는다 (비 → replan, 빈 시간 → fill-gap)",
+        "operationId": "understand",
+        "parameters": [
+          {
+            "name": "x-internal-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnderstandIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnderstandOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/agent/replan": {
       "post": {
         "summary": "여행 중 상황에 맞춰 남은 일정을 다시 짠다 (선택지 2~3개)",
@@ -1182,6 +1238,68 @@
           "end_date"
         ],
         "title": "TripRequest"
+      },
+      "UnderstandIn": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LatLng"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "at",
+          "location"
+        ],
+        "title": "UnderstandIn"
+      },
+      "UnderstandOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "rain",
+              "free_time",
+              "none"
+            ],
+            "title": "Kind",
+            "description": "rain 이면 /agent/replan, free_time 이면 /agent/fill-gap. none 은 일정과 상관없는 말"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TripEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "llm",
+              "rule"
+            ],
+            "title": "Source",
+            "description": "LLM 이 알아들었는지, 키가 없거나 실패해서 규칙으로 했는지"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "source"
+        ],
+        "title": "UnderstandOut"
       },
       "ValidateTripIn": {
         "properties": {

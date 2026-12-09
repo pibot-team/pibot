@@ -181,6 +181,21 @@ class TripEvent(BaseModel):
     message: str | None = None
 
 
+class UnderstandIn(BaseModel):
+    # 사용자가 채팅에 쓴 말 그대로
+    message: str
+    at: dt.datetime
+    location: LatLng
+
+
+class UnderstandOut(BaseModel):
+    kind: Literal["rain", "free_time", "none"] = Field(
+        description="rain 이면 /agent/replan, free_time 이면 /agent/fill-gap. none 은 일정과 상관없는 말")
+    # rain·free_time 이면 채워진다. rain 은 그대로 /agent/replan 의 event 로 넣으면 된다
+    event: TripEvent | None = None
+    source: Literal["llm", "rule"] = Field(description="LLM 이 알아들었는지, 키가 없거나 실패해서 규칙으로 했는지")
+
+
 class ReplanIn(BaseModel):
     trip: Trip
     event: TripEvent
