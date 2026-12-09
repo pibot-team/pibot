@@ -4,7 +4,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.agent import entry, graph, replan
+from app.sample import load_places
 from app.schemas import tools as t
+from app.schemas.itinerary import Place
 from app.tools.mock import MockToolbox
 
 AT = dt.datetime(2026, 11, 3, 11, 30)
@@ -18,6 +20,15 @@ def trip():
     return graph.run_planning(req, MockToolbox()).trip
 
 
+# 샘플엔 협재 근처 실내가 카페 하나뿐이라, 종류가 다른 실내 안을 보려고 하나 더
+GALLERY = Place(id="t-gallery", name="한림 실내 전시관", lat=33.40, lng=126.26, category="문화시설",
+                indoor="indoor", typical_stay_minutes=60)
+
+
+def wet(rain):
+    return MockToolbox(rain=rain, places=(*load_places(), GALLERY))
+
+
 def rain_req(trip, at=AT, where=WEST):
     return t.ReplanIn(trip=trip, event=t.TripEvent(type="rain", at=at, location=where))
 
@@ -27,7 +38,7 @@ def stops(option):
 
 
 def test_options_fix_rain_and_keep_past_and_fixed(trip):
-    tools = MockToolbox(rain={"west": {13, 14}})
+    tools = wet({"west": {13, 14}})
     out = replan.replan_rain(rain_req(trip), tools)
     assert 2 <= len(out.options) <= 3
     before = trip.days[0].stops
@@ -58,7 +69,7 @@ def test_problem_in_fixed_stop_does_not_block_options(trip):
     closed = [s.model_copy(update={"place": s.place.model_copy(update={"closed_weekdays": [day.date.weekday()]})})
               if s.fixed else s for s in day.stops]
     bad = trip.model_copy(update={"days": [day.model_copy(update={"stops": closed})]})
-    out = replan.replan_rain(rain_req(bad), MockToolbox(rain={"west": {13, 14}}))
+    out = replan.replan_rain(rain_req(bad), wet({"west": {13, 14}}))
     assert len(out.options) >= 2
 
 
@@ -93,7 +104,9 @@ def test_no_rain_conflict_gives_no_options(trip):
     assert out.options == []
 
 
-def test_dry_side_option_only_when_other_side_is_dry(trip):
+def test_dry_side_option_only_when_other_side_is_dry(trip, monkeypatch):
+    # 샘플 동쪽은 한림에서 40분 넘게 걸려서, 거리와 상관없는 조건만 보려고 상한을 푼다
+    monkeypatch.setattr(replan, "MAX_MOVE_MINUTES", 180)
     dry = replan.replan_rain(rain_req(trip), MockToolbox(rain={"west": {13, 14}}))
     assert any("동쪽" in o.label for o in dry.options)
     wet = replan.replan_rain(rain_req(trip), MockToolbox(rain={"west": {13, 14}, "east": {13, 14}}))
@@ -165,7 +178,7 @@ def _last_result(kw):
 
 
 def test_llm_picks_replacement_and_writes_label(trip):
-    tools = MockToolbox(rain={"west": {13, 14}})
+    tools = wet({"west": {13, 14}})
     conflict = "jeju-013"
     client = FakeClient([
         [_use("find_places", {"near_stop_id": conflict}, "u1")],
@@ -207,3 +220,22 @@ def test_llm_error_raises_when_strict(trip):
     llm = replan.LLMReplanner(client=FakeClient([RuntimeError("down")]), strict=True)
     with pytest.raises(RuntimeError):
         replan.replan_rain(rain_req(trip), tools, llm)
+
+
+def test_far_dry_side_is_not_offered(trip):
+    # 한림에서 동쪽은 40분 넘게 걸려서 안 낸다. 대신 종류가 다른 근처 실내 안
+    out = replan.replan_rain(rain_req(trip), wet({"west": {13, 14}}))
+    assert not any("동쪽" in o.label for o in out.options)
+    labels = [o.label for o in out.options]
+    assert "비 맞는 곳을 근처 실내로 바꾸기" in labels and "다른 종류 실내로 바꾸기" in labels
+    new = [{s.place.id for s in stops(o)} - {s.place.id for s in trip.days[0].stops} for o in out.options]
+    assert len({frozenset(n) for n in new if n}) == len([n for n in new if n])
+
+
+def test_make_option_rejects_far_move(trip):
+    far = Place(id="t-far", name="성산 실내 전시관", lat=33.45, lng=126.92, category="문화시설",
+                indoor="indoor", typical_stay_minutes=30)
+    tools = MockToolbox(rain={"west": {13, 14}}, places=(*load_places(), far))
+    bench = replan.Workbench(replan.situation(rain_req(trip), tools), tools)
+    r = bench.make_option({"jeju-013": far.id})
+    assert r["ok"] is False and "40분 넘음" in r["reason"]

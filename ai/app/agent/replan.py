@@ -20,7 +20,16 @@ from app.config import settings
 from app.hours.calendar import closure_on, hours_on
 from app.schemas import tools as t
 from app.schemas.itinerary import Day, Leg, Place, Stop, Trip, Violation
-from app.tools.mock import DAY_END, MockToolbox, haversine_km, side_of, stay_minutes
+from app.tools.mock import (
+    DAY_END,
+    PARKING_MINUTES,
+    ROAD_FACTOR,
+    SPEED_KMH,
+    MockToolbox,
+    haversine_km,
+    side_of,
+    stay_minutes,
+)
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +41,8 @@ MAX_PERMUTE = 6
 NEARBY_LIMIT = 8
 # "근처"로 찾을 때 이 거리 안에서만
 NEAR_KM = 15
+# 바꾼 장소로 가는 이동 한 번의 상한. 비 피하려고 섬 반대쪽까지 1시간 넘게 가는 선택지는 안 낸다
+MAX_MOVE_MINUTES = 40
 # 바꿀 후보 순서. 볼거리 먼저, 가게는 뒤로
 CATEGORY_RANK = {"관광지": 0, "문화시설": 0, "레포츠": 1, "쇼핑": 2}
 # 여행 일정에 넣을 곳이 아님 (야영장, 반려동물 시설)
@@ -157,6 +168,10 @@ def _place(item: Stop | Place) -> Place:
     return item.place if isinstance(item, Stop) else item
 
 
+def _estimate_minutes(km: float, mode: str) -> int:
+    return round(km * ROAD_FACTOR / SPEED_KMH[mode] * 60) + PARKING_MINUTES[mode]
+
+
 def build(sit: Situation, tools: MockToolbox, order: list[Stop | Place]) -> Day | str:
     """정한 순서대로 시각을 붙인다. 예약은 그 시각에 둔다. 안 되면 이유 문자열."""
     date = sit.day.date
@@ -269,6 +284,9 @@ class Workbench:
             km = haversine_km(center, _point(p))
             if not side and km > NEAR_KM:
                 continue
+            # 후보가 많아 길찾기 대신 직선거리로 어림. 실제 이동시간은 make_option 에서 다시 본다
+            if _estimate_minutes(km, sit.trip.mode) > MAX_MOVE_MINUTES:
+                continue
             out.append((km, p))
         out.sort(key=lambda x: (not (indoor_only and RAIN_TAGS & set(x[1].tags)),
                                 -len(like & set(x[1].tags)), CATEGORY_RANK.get(x[1].category, 1),
@@ -292,6 +310,11 @@ class Workbench:
         day = best_order(self.sit, self.tools, items)
         if isinstance(day, str):
             return {"ok": False, "reason": day}
+        new_ids = set(replace.values())
+        for j, s in enumerate(day.stops):
+            if j and s.place.id in new_ids and day.legs[j - 1].minutes > MAX_MOVE_MINUTES:
+                return {"ok": False, "reason": f"{s.place.name}까지 이동 {day.legs[j - 1].minutes}분 "
+                                               f"({MAX_MOVE_MINUTES}분 넘음)"}
         oid = f"o{len(self.options) + 1}"
         self.options[oid] = day
         return {"ok": True, "option_id": oid,
@@ -312,8 +335,10 @@ def rule_plan(bench: Workbench, prefs: list[str] | None = None) -> list[tuple[st
         label = "비 오는 동안 실내부터 가도록 순서 바꾸기" if conflicts else "지금 나와서 다음 일정으로"
         out.append((r["option_id"], label))
 
-    def swap(side: str | None) -> dict | None:
-        cands = {c.id: [x["place_id"] for x in bench.find_places(c.id, side, indoor_only=side is None)]
+    def swap(side: str | None, avoid: set[str] = frozenset()) -> dict | None:
+        # avoid: 이미 낸 안에 쓴 분류. 두 번째 실내 안은 다른 종류로
+        cands = {c.id: [x["place_id"] for x in bench.find_places(c.id, side, indoor_only=side is None)
+                        if x["category"] not in avoid]
                  for c in conflicts}
         for k in range(NEARBY_LIMIT):
             pick, taken = {}, set()
@@ -325,17 +350,23 @@ def rule_plan(bench: Workbench, prefs: list[str] | None = None) -> list[tuple[st
                 taken.add(pick[sid])
             r = bench.make_option(pick)
             if r["ok"]:
+                r["kinds"] = {kind(by_id[i]) for i in pick.values()}
                 return r
         return None
 
-    if r := swap(None):
-        out.append((r["option_id"], "비 맞는 곳을 근처 실내로 바꾸기"))
+    by_id = {p.id: p for p in bench.tools.all_places()}
+    indoor = swap(None)
+    if indoor:
+        out.append((indoor["option_id"], "비 맞는 곳을 근처 실내로 바꾸기"))
     here = side_of(sit.origin)
     other = "east" if here == "west" else "west"
     # 비 맞는 시간에 저쪽은 비가 안 올 때만
     hours = {h for c in conflicts for h in range(c.start.hour, max(c.end.hour, c.start.hour + 1))}
     if not sit.rainy[other] & hours and (r := swap(other)):
         out.append((r["option_id"], f"비 안 오는 {SIDE_NAME[other]}으로 옮기기"))
+    # 비 안 오는 쪽이 멀어서 빠지면 선택지가 하나뿐이라, 종류가 다른 근처 실내로 한 안 더
+    if indoor and len(out) < MAX_OPTIONS and (r := swap(None, indoor["kinds"])):
+        out.append((r["option_id"], "다른 종류 실내로 바꾸기"))
     return out
 
 
@@ -346,7 +377,8 @@ INSTRUCTIONS = """제주 렌터카 여행 중에 비가 와서 남은 일정을 
 - 시간 계산·영업시간·검사는 도구가 한다. 시각을 직접 정하지 않는다
 - make_option 은 남은 일정의 순서를 다시 짜고 검사까지 한다. ok=false 면 이유를 보고 다른 후보로 다시 해본다
 - 바꿀 장소는 find_places 결과 안에서만 고른다. 여행자 취향과 원래 장소의 분위기가 비슷한 곳을 우선한다
-- 선택지는 서로 달라야 한다: 순서만 바꾸기 / 근처 실내로 바꾸기 / 비 안 오는 쪽으로 옮기기 중에서
+- 선택지는 서로 달라야 한다: 순서만 바꾸기 / 근처 실내로 바꾸기 / 종류가 다른 근처 실내로 바꾸기(예: 미술관 대신 카페) / 비 안 오는 쪽으로 옮기기 중에서
+- 바꾼 장소로 가는 이동은 40분까지. 더 멀면 make_option 이 ok=false 를 준다
 - 다 만들면 finish 로 option_id 와 한 줄 문구(여행자에게 보일 말, 25자 안쪽)를 낸다
 """
 
