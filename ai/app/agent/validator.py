@@ -6,11 +6,12 @@ LLM 없이 코드로만 검사한다. Planner가 만든 일정이든 여행 중 
 
 from datetime import time
 
+from app.agent.kinds import is_meal
 from app.agent.rain import rain_warning
 from app.hours.calendar import HOURS_UNKNOWN, closure_on, hours_on
 from app.schemas.itinerary import Day, TravelMode, Trip, Violation
 
-MEAL_CATEGORIES = {"음식점", "시장"}
+MARKET_CATEGORY = "시장"
 LUNCH_FROM, LUNCH_TO = time(11, 0), time(14, 30)
 # 조기 마감 안내가 있는 곳은 닫기 이 시간 안쪽 방문이면 경고
 EARLY_CLOSE_MARGIN = 120
@@ -28,7 +29,7 @@ def _needs_lunch(day: Day) -> bool:
 
 def _has_lunch(day: Day) -> bool:
     return any(
-        s.place.category in MEAL_CATEGORIES and LUNCH_FROM <= s.start <= LUNCH_TO
+        (is_meal(s.place) or s.place.category == MARKET_CATEGORY) and LUNCH_FROM <= s.start <= LUNCH_TO
         for s in day.stops
     )
 

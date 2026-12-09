@@ -13,6 +13,7 @@ import json
 import logging
 from dataclasses import dataclass
 
+from app.agent.kinds import is_meal, kind, on_chuja
 from app.agent.rain import rain_warning
 from app.agent.validator import check_day
 from app.config import settings
@@ -251,12 +252,12 @@ class Workbench:
         sit = self.sit
         near = next((s for s in sit.todo if s.id == near_stop_id), None)
         center = _point(near.place) if near else sit.origin
-        meal = near is not None and near.place.category == "음식점"
+        meal = near is not None and is_meal(near.place)
         used = self._used()
         like = set(near.place.tags) if near else set()
         out = []
         for p in self.tools.all_places():
-            if p.id in used or (p.category == "음식점") != meal or SKIP_TAGS & set(p.tags):
+            if p.id in used or is_meal(p) != meal or on_chuja(p) or SKIP_TAGS & set(p.tags):
                 continue
             if indoor_only and p.indoor != "indoor":
                 continue
@@ -272,7 +273,7 @@ class Workbench:
         out.sort(key=lambda x: (not (indoor_only and RAIN_TAGS & set(x[1].tags)),
                                 -len(like & set(x[1].tags)), CATEGORY_RANK.get(x[1].category, 1),
                                 x[1].hours is None, x[0]))
-        return [{"place_id": p.id, "name": p.name, "category": p.category, "indoor": p.indoor,
+        return [{"place_id": p.id, "name": p.name, "category": kind(p), "indoor": p.indoor,
                  "side": side_of(_point(p)), "km": round(km, 1),
                  "hours": "?" if p.hours is None else "ok", "tags": p.tags[:5]}
                 for km, p in out[:NEARBY_LIMIT]]

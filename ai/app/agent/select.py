@@ -12,6 +12,7 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
+from app.agent.kinds import is_cafe, is_meal, kind
 from app.config import settings
 from app.schemas import tools as t
 from app.schemas.itinerary import Place
@@ -45,13 +46,34 @@ class Selector(Protocol):
     def __call__(self, req: t.TripRequest, days: list[DayAsk]) -> dict[dt.date, list[Place]]: ...
 
 
+CAFES_PER_DAY = 1
+
+
+def _cafes(places: list[Place]) -> int:
+    return sum(is_cafe(p) for p in places)
+
+
+def _fill(chosen: list[Place], pool: list[Place], need: int, cafes: int = 0) -> list[Place]:
+    """pool 순서대로 need 개까지. 카페는 이미 있는 것(cafes) 포함 하루 CAFES_PER_DAY 곳까지."""
+    out = list(chosen)
+    cafes += _cafes(out)
+    for p in pool:
+        if len(out) >= need:
+            break
+        if p in out or (is_cafe(p) and cafes >= CAFES_PER_DAY):
+            continue
+        cafes += is_cafe(p)
+        out.append(p)
+    return out
+
+
 def rule_select(req: t.TripRequest, days: list[DayAsk]) -> dict[dt.date, list[Place]]:
     """후보 순서(태그 점수)대로 채운다. 원래 graph 의 select 와 같다."""
     out = {}
     for d in days:
-        kept_sights = [p for p in d.keep if p.category != "음식점"]
-        kept_meals = [p for p in d.keep if p.category == "음식점"]
-        sights = kept_sights + d.sights[: max(0, d.need_sights - len(kept_sights))]
+        kept_sights = [p for p in d.keep if not is_meal(p)]
+        kept_meals = [p for p in d.keep if is_meal(p)]
+        sights = kept_sights + _fill([], d.sights, d.need_sights - len(kept_sights), _cafes(kept_sights))
         meals = kept_meals or (d.meals[:1] if d.need_meal else [])
         out[d.date] = sights + meals
     return out
@@ -76,6 +98,7 @@ INSTRUCTIONS = """제주 렌터카 여행 일정에 넣을 장소를 고른다.
 - 비 예보 시간이 있으면 실외(outdoor) 장소는 피하고 실내(indoor)를 고른다
 - 영업시간 미확인(hours=?) 장소는 다른 좋은 후보가 있으면 피한다
 - 같은 장소를 두 날에 넣지 않는다
+- 카페(분류=카페)는 관광지 칸으로 치고, 하루 1곳까지. 식당 후보에는 카페가 없다
 - '유지' 장소는 그대로 두고 모자란 만큼만 더 고른다. '문제'가 있으면 그걸 피해서 고른다
 """
 
@@ -108,7 +131,7 @@ def _line(p: Place, center: tuple[float, float] | None = None) -> str:
     fee = f"{p.fee:,}원" if p.fee else "무료" if p.fee == 0 else "?"
     tags = ",".join(p.tags[:5])
     where = f" | {_where(p, center)}" if center else ""
-    return f"{p.id} | {p.name} | {p.category or '-'} | {p.indoor} | hours={hours} | {fee} | {tags}{where}"
+    return f"{p.id} | {p.name} | {kind(p)} | {p.indoor} | hours={hours} | {fee} | {tags}{where}"
 
 
 def prompt(req: t.TripRequest, days: list[DayAsk], ordered: bool = False) -> str:
@@ -189,17 +212,15 @@ class LLMSelector:
         """후보에 있는 id 만, 개수에 맞게. 모자라면 규칙 순서로 채운다."""
         sight_by = {p.id: p for p in d.sights}
         meal_by = {p.id: p for p in d.meals}
-        kept_sights = [p for p in d.keep if p.category != "음식점"]
-        kept_meals = [p for p in d.keep if p.category == "음식점"]
+        kept_sights = [p for p in d.keep if not is_meal(p)]
+        kept_meals = [p for p in d.keep if is_meal(p)]
         need = max(0, d.need_sights - len(kept_sights))
-        sights = [sight_by[i] for i in dict.fromkeys(ids) if i in sight_by][:need]
+        cafes = _cafes(kept_sights)
+        sights = _fill([], [sight_by[i] for i in dict.fromkeys(ids) if i in sight_by], need, cafes)
         meals = kept_meals or [meal_by[i] for i in ids if i in meal_by][:1]
-        for p in d.sights:
-            if len(sights) >= need:
-                break
-            if p not in sights:
-                sights.append(p)
-                self.filled += 1
+        before = len(sights)
+        sights = _fill(sights, d.sights, need, cafes)
+        self.filled += len(sights) - before
         if d.need_meal and not meals and d.meals:
             meals = d.meals[:1]
             self.filled += 1

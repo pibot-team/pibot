@@ -6,6 +6,7 @@
 
 import datetime as dt
 
+from app.agent.kinds import is_meal
 from app.hours.calendar import closure_on, hours_on
 from app.schemas import tools as t
 from app.schemas.itinerary import Day, Leg, Place, Stop
@@ -14,7 +15,6 @@ from app.tools.mock import DAY_END, MockToolbox, stay_minutes
 # 식당은 이 시간 안에 도착해야 점심으로 친다. 일찍 오면 시작까지 기다린다
 LUNCH_FROM = dt.time(11, 30)
 LUNCH_TO = dt.time(13, 30)
-MEAL_CATEGORIES = {"음식점"}
 
 
 def _m(time: dt.time) -> int:
@@ -45,7 +45,7 @@ def arrange_in_order(tools: MockToolbox, date: dt.date, start_at: dt.time, place
             continue
         if today and start < _m(today.open):
             start = _m(today.open)
-        if p.category in MEAL_CATEGORIES:
+        if is_meal(p):
             if start > _m(LUNCH_TO):
                 skipped.append((p, f"점심 시간({LUNCH_FROM:%H:%M}~{LUNCH_TO:%H:%M})이 지나서 도착 ({_t(start):%H:%M})"))
                 continue

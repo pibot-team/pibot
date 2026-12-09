@@ -2,6 +2,7 @@
 
 import datetime as dt
 
+from app.agent.kinds import is_meal, on_chuja
 from app.agent.rain import RAIN_ORDER, rain_warning
 from app.agent.search import is_open, warnings_for
 from app.schemas import tools as t
@@ -10,7 +11,6 @@ from app.tools.mock import MockToolbox, stay_minutes
 BUFFER_MINUTES = 5
 MIN_STAY = 15
 # 식당 웨이팅 중에 다른 식당을 추천하지 않는다
-SKIP_CATEGORIES = {"음식점"}
 # 영업시간을 모르는 곳은 빼지 않고 이만큼 점수를 깎는다
 UNKNOWN_HOURS_PENALTY = 3
 
@@ -27,7 +27,7 @@ def fill_gap(req: t.FillGapIn, tools: MockToolbox) -> t.FillGapOut:
 
     scored = []
     for place in tools.all_places():
-        if place.id in exclude or place.category in SKIP_CATEGORIES:
+        if place.id in exclude or is_meal(place) or on_chuja(place):
             continue
         if raining and place.indoor == "outdoor":
             continue

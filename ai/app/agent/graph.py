@@ -6,6 +6,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from app.agent.kinds import is_cafe, is_meal, on_chuja
 from app.agent.order import arrange_in_order
 from app.agent.rain import RAIN_ORDER
 from app.agent.search import search_places
@@ -19,11 +20,11 @@ MAX_REPLAN = 3
 DAY_START = dt.time(9, 30)
 LUNCH_AT = dt.time(12, 0)
 SIGHTS_PER_DAY = {"relaxed": 3, "normal": 4, "packed": 5}
-MEAL_CATEGORIES = {"음식점"}
 AREA_ORDER = ["west", "east", "south", "city"]
 # LLM 에게 보여 줄 후보 수 (날짜마다)
 SIGHT_CANDIDATES = 20
 MEAL_CANDIDATES = 8
+CAFE_CANDIDATES = 3
 
 
 def area_of(place: Place) -> str:
@@ -73,12 +74,18 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
             h for h in hits
             if area_of(h.place) == area
             and h.place.id not in used | excluded
-            and (h.place.category in MEAL_CATEGORIES) == meal
+            and is_meal(h.place) == meal
+            and not on_chuja(h.place)
             and not (free_only and h.place.fee)
         ]
         hits.sort(key=lambda h: (-h.score, RAIN_ORDER[h.place.indoor] if rainy else 0,
                                  h.place.hours is None))
         return [h.place for h in hits]
+
+    def _few_cafes(pool: list[Place]) -> list[Place]:
+        # 취향이 '카페'면 후보가 카페로만 차서 관광지가 안 남는다
+        cafes = [p for p in pool if is_cafe(p)][:CAFE_CANDIDATES]
+        return [p for p in pool if not is_cafe(p) or p in cafes]
 
     def select(state: PlanState) -> dict:
         req, excluded = state["req"], state["excluded"]
@@ -90,15 +97,15 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
         for i, date in enumerate(_dates(req)):
             area = AREA_ORDER[i % len(AREA_ORDER)]
             keep = [p for p in picks.get(date, []) if p.id not in excluded]
-            n_sights = sum(p.category not in MEAL_CATEGORIES for p in keep)
-            has_meal = any(p.category in MEAL_CATEGORIES for p in keep)
+            n_sights = sum(not is_meal(p) for p in keep)
+            has_meal = any(is_meal(p) for p in keep)
             if n_sights >= n and has_meal:
                 picks[date] = keep
                 continue
             pool = candidates(req, area, used, excluded, meal=False, free_only=state["free_only"])
             rainy = tools.rainy_hours(_center(pool[:SIGHT_CANDIDATES]), date) if pool else set()
-            sights = candidates(req, area, used, excluded, meal=False, free_only=state["free_only"],
-                                rainy=bool(rainy))[:SIGHT_CANDIDATES]
+            sights = _few_cafes(candidates(req, area, used, excluded, meal=False,
+                                           free_only=state["free_only"], rainy=bool(rainy)))[:SIGHT_CANDIDATES]
             meals = candidates(req, area, used, excluded, meal=True)[:MEAL_CANDIDATES]
             asks.append(DayAsk(date=date, area=area, need_sights=n, need_meal=True, keep=keep,
                                sights=sights, meals=meals, rainy_hours=rainy,
@@ -132,7 +139,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
                 continue
             stops = [
                 t.RouteStop(place=p, stay_minutes=stay_minutes(p),
-                            fixed_start=LUNCH_AT if p.category in MEAL_CATEGORIES else None)
+                            fixed_start=LUNCH_AT if is_meal(p) else None)
                 for p in chosen
             ]
             out = tools.optimize_route(t.OptimizeRouteIn(
@@ -178,7 +185,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
                 chosen = [p for ps in picks.values() for p in ps]
                 over = sum(p.fee or 0 for p in chosen) - state["req"].budget
                 paid = sorted((p for p in chosen
-                               if p.category not in MEAL_CATEGORIES and (p.fee or 0) > 0),
+                               if not is_meal(p) and (p.fee or 0) > 0),
                               key=lambda p: p.fee, reverse=True)
                 for p in paid:
                     if over <= 0:
