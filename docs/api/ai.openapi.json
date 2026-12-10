@@ -773,6 +773,17 @@
             ],
             "title": "Parking"
           },
+          "parking_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parking Note"
+          },
           "typical_stay_minutes": {
             "anyOf": [
               {

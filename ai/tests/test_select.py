@@ -109,3 +109,16 @@ def test_prompt_marks_unknown_hours():
     text = prompt(req(), [DayAsk(date=START, area="west", need_sights=3, need_meal=False,
                                  keep=[], sights=[place], meals=[])])
     assert "hours=?" in text
+
+
+def test_llm_error_in_order_mode_keeps_lunch():
+    # 실제 쓰는 설정(순서까지 LLM). 실패하면 순서도 규칙으로 붙여야 점심이 안 빠진다
+    class Broken:
+        messages = None
+
+    from app.agent.kinds import is_meal
+
+    out = run_planning(req(days=3), MockToolbox(), LLMSelector(client=Broken()))
+    for day in out.trip.days:
+        meals = [s for s in day.stops if is_meal(s.place)]
+        assert meals and dt.time(11) <= meals[0].start <= dt.time(14, 30), day.date

@@ -33,7 +33,9 @@ FREE_TIME = re.compile(
     r"|어디\s*(더\s*)?(갈까|가지)|더\s*갈\s*(데|곳)"
 )
 KEEP = re.compile(r"원래\s*(대로|거|일정)|그대로\s*(갈|할|두|가)|안\s*바꿀|바꾸지\s*(마|말)|취소|안\s*할래|그냥\s*갈래")
-YES = re.compile(r"그걸로|그거로|그거\s*(할|좋|로)|좋아|좋다|좋네|오케이|ㅇㅋ|콜|그렇게\s*(해|하자|할)")
+YES = re.compile(r"그걸로|그거로|그거\s*(할|좋|로)|오케이|ㅇㅋ|그렇게\s*(해|하자|할)")
+# "좋아", "콜" 은 짧게 답할 때만 승낙. "오늘 날씨 좋다" 는 아니다
+SHORT_YES = re.compile(r"^\s*(응|어|네|넹|웅)?\s*(좋아|좋다|좋네|좋아요|콜)\s*[.!~ㅎ]*\s*$")
 ORDINALS = [
     (re.compile(r"(첫|1)\s*(번째|번|째)|첫\s*(거|번)"), 0),
     (re.compile(r"(두|둘|2)\s*(번째|번|째)|둘째"), 1),
@@ -192,7 +194,7 @@ def _rule_choose(req: t.UnderstandIn) -> int | None:
     hits = [i for i, ps in enumerate(per_option) if named & {p.id for p in ps}]
     if len(hits) == 1:
         return hits[0]
-    if n == 1 and YES.search(req.message):
+    if n == 1 and (YES.search(req.message) or SHORT_YES.match(req.message)):
         return 0
     return None
 
@@ -299,6 +301,8 @@ def answer(place: Place | None, topic: Topic, date: dt.date) -> str:
             return f"{name} 영업시간은 확인이 안 돼요. 가기 전에 한 번 확인해 주세요."
         if hours is False:
             return f"{name} 오늘은 문을 안 열어요."
+        if hours.open == dt.time(0) and hours.close >= dt.time(23, 59):
+            return f"{name}은(는) 늘 열려 있어요."
         text = f"{name} 오늘 {hours.open:%H:%M}~{hours.close:%H:%M} 열어요."
         if hours.last_entry:
             text += f" 입장은 {hours.last_entry:%H:%M}까지예요."
@@ -306,7 +310,9 @@ def answer(place: Place | None, topic: Topic, date: dt.date) -> str:
     if topic == "parking":
         if place.parking is None:
             return f"{name} 주차 정보는 확인이 안 돼요."
-        return f"{name} 주차장 있어요." if place.parking else f"{name} 주차장은 없어요. 근처 공영주차장을 찾아봐야 해요."
+        if place.parking:
+            return f"{name} 주차장 있어요." + (f" ({place.parking_note})" if place.parking_note else "")
+        return f"{name} 주차장은 없어요. 근처 공영주차장을 찾아봐야 해요."
     if topic == "fee":
         if place.fee is None:
             return f"{name} 입장료는 확인이 안 돼요."

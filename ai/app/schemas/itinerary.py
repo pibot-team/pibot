@@ -31,6 +31,8 @@ class Place(BaseModel):
     # 원문에 있는 알아둘 문구 (날씨, 조기 마감 등)
     notices: list[Notice] = Field(default_factory=list)
     parking: bool | None = None
+    # 주차 원문에 붙은 안내 (예: "요금 (무료)", "소형 40대"). 답할 때 그대로 보여 준다
+    parking_note: str | None = None
     typical_stay_minutes: int | None = None
     fee: int | None = None
     tags: list[str] = Field(default_factory=list)

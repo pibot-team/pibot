@@ -204,3 +204,23 @@ def test_llm_question_answer_comes_from_data(trip):
 def test_llm_failure_falls_back_to_rule():
     out = ask("비 와", llm=LLMUnderstander(client=_Client(error=RuntimeError("no credit"))))
     assert out.kind == "rain" and out.source == "rule"
+
+
+def test_answers_always_open_and_parking_note():
+    from app.hours.model import Hours, HoursRule
+
+    day = dt.date(2026, 11, 3)
+    beach = Place(id="b", name="사계해변", lat=33.2, lng=126.3,
+                  hours=Hours(status="known", rules=[HoursRule(open=dt.time(0), close=dt.time(23, 59))]))
+    assert answer(beach, "hours", day) == "사계해변은(는) 늘 열려 있어요."
+    cafe = Place(id="c", name="카페", lat=33.2, lng=126.3, parking=True, parking_note="무료")
+    assert answer(cafe, "parking", day) == "카페 주차장 있어요. (무료)"
+
+
+def test_short_yes_only_when_short():
+    from app.agent.understand import SHORT_YES, YES
+
+    for yes in ["좋아", "응 좋아", "좋아요!", "콜"]:
+        assert SHORT_YES.match(yes), yes
+    for no in ["오늘 날씨 좋다", "여기 경치 좋네", "콜라 마시고 싶다"]:
+        assert not SHORT_YES.match(no) and not YES.search(no), no

@@ -239,7 +239,7 @@ def build(sit: Situation, tools: MockToolbox, order: list[Stop | Place]) -> Day 
             break
         if end > _m(DAY_END) or (today and not today.contains(_t(start), _t(end))):
             return f"{p.name} 영업시간 안에 못 들름"
-        if today and today.last_entry and start > _m(today.last_entry):
+        if today and today.too_late(_t(start)):
             return f"{p.name} 입장 마감 지남"
         sid = item.id if isinstance(item, Stop) else p.id
         add(Stop(id=sid, place=p, start=_t(start), end=_t(end), cost=p.fee or 0), minutes)

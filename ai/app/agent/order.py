@@ -51,7 +51,7 @@ def arrange_in_order(tools: MockToolbox, date: dt.date, start_at: dt.time, place
                 continue
             start = max(start, _m(LUNCH_FROM))
         end = start + stay_minutes(p)
-        if today and today.last_entry and start > _m(today.last_entry):
+        if today and today.too_late(_t(start)):
             skipped.append((p, f"입장 마감 {today.last_entry:%H:%M} 지나서 도착 ({_t(start):%H:%M})"))
             continue
         if end > _m(DAY_END) or (today and not today.contains(_t(start), _t(end))):

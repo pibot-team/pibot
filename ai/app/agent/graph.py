@@ -130,7 +130,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
         feedback: dict[dt.date, list[str]] = {}
         unplaced: set[str] = set()
         for date, chosen in state["picks"].items():
-            if ordered:
+            if ordered and not getattr(selector, "fell_back", False):
                 day, skipped = arrange_in_order(tools, date, DAY_START, chosen, req.start_point, req.mode)
                 days.append(day)
                 for p, why in skipped:
