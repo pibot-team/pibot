@@ -360,6 +360,28 @@
   },
   "components": {
     "schemas": {
+      "ChatTurn": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "pibot"
+            ],
+            "title": "Role"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "text"
+        ],
+        "title": "ChatTurn"
+      },
       "Day": {
         "properties": {
           "date": {
@@ -851,6 +873,17 @@
           },
           "event": {
             "$ref": "#/components/schemas/TripEvent"
+          },
+          "wish": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplanWish"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "/agent/understand 가 revise 로 돌려준 wish 를 그대로"
           }
         },
         "type": "object",
@@ -908,6 +941,46 @@
           "options"
         ],
         "title": "ReplanOut"
+      },
+      "ReplanWish": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "avoid_place_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Avoid Place Ids"
+          },
+          "want_kinds": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "카페",
+                "문화시설",
+                "레포츠",
+                "쇼핑",
+                "관광지"
+              ]
+            },
+            "type": "array",
+            "title": "Want Kinds"
+          },
+          "closer": {
+            "type": "boolean",
+            "title": "Closer",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "ReplanWish",
+        "description": "선택지를 보고 사용자가 '미술관 말고 카페', '너무 멀어'처럼 다시 짜 달라고 한 것."
       },
       "SearchPlacesIn": {
         "properties": {
@@ -1252,6 +1325,30 @@
           },
           "location": {
             "$ref": "#/components/schemas/LatLng"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/ChatTurn"
+            },
+            "type": "array",
+            "title": "History"
+          },
+          "shown_options": {
+            "items": {
+              "$ref": "#/components/schemas/ReplanOption"
+            },
+            "type": "array",
+            "title": "Shown Options"
+          },
+          "trip": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Trip"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -1269,10 +1366,14 @@
             "enum": [
               "rain",
               "free_time",
+              "choose",
+              "revise",
+              "keep",
+              "question",
               "none"
             ],
             "title": "Kind",
-            "description": "rain 이면 /agent/replan, free_time 이면 /agent/fill-gap. none 은 일정과 상관없는 말"
+            "description": "rain: event 로 /agent/replan. free_time: event 의 시각·위치로 /agent/fill-gap. choose: shown_options[option_index] 를 반영. revise: event·wish 로 /agent/replan 다시. keep: 바꾸지 않음. question: answer 를 그대로 보여 줌. none: 일정과 상관없는 말"
           },
           "event": {
             "anyOf": [
@@ -1283,6 +1384,49 @@
                 "type": "null"
               }
             ]
+          },
+          "option_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Option Index"
+          },
+          "wish": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplanWish"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "place_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place Id"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
           },
           "source": {
             "type": "string",

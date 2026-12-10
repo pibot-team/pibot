@@ -43,6 +43,10 @@ NEARBY_LIMIT = 8
 NEAR_KM = 15
 # 바꾼 장소로 가는 이동 한 번의 상한. 비 피하려고 섬 반대쪽까지 1시간 넘게 가는 선택지는 안 낸다
 MAX_MOVE_MINUTES = 40
+# "너무 멀어" 하면
+CLOSER_MOVE_MINUTES = 20
+# 사람이 읽는 이름
+KIND_NAME = {"카페": "카페", "문화시설": "박물관·전시", "레포츠": "체험", "쇼핑": "쇼핑", "관광지": "관광지"}
 # 바꿀 후보 순서. 볼거리 먼저, 가게는 뒤로
 CATEGORY_RANK = {"관광지": 0, "문화시설": 0, "레포츠": 1, "쇼핑": 2}
 # 여행 일정에 넣을 곳이 아님 (야영장, 반려동물 시설)
@@ -82,6 +86,16 @@ class Situation:
     rainy: dict[str, set[int]]
     # 지금 있는 실외 일정을 비 때문에 일찍 끝냈는지
     cut: Stop | None = None
+    # 선택지를 보고 다시 짜 달라고 한 것
+    wish: t.ReplanWish | None = None
+
+    @property
+    def avoid(self) -> set[str]:
+        return set(self.wish.avoid_place_ids) if self.wish else set()
+
+    @property
+    def max_move(self) -> int:
+        return CLOSER_MOVE_MINUTES if self.wish and self.wish.closer else MAX_MOVE_MINUTES
 
     @property
     def day(self) -> Day:
@@ -119,7 +133,7 @@ def situation(req: t.ReplanIn, tools: MockToolbox) -> Situation | None:
             cut = cur.model_copy(update={"end": _t(now)})
             done[-1] = cut
     start = max([now] + [_m(s.end) for s in done])
-    return Situation(req.trip, idx, start, req.event.location, done, todo, rainy, cut)
+    return Situation(req.trip, idx, start, req.event.location, done, todo, rainy, cut, req.wish)
 
 
 # ---------------------------------------------------------------- 검사
@@ -149,6 +163,13 @@ def errors(sit: Situation, day: Day) -> list[Violation]:
     fixed = {s.id for s in sit.todo if s.fixed}
     return [v for v in check(sit, day) if v.severity == "error" and v.stop_id not in done
             and not (v.stop_id in fixed and v.type != "travel_time")]
+
+
+def to_replace(sit: Situation) -> list[Stop]:
+    """바꿔야 할 일정: 비 맞는 곳 + 빼 달라고 한 곳 (예약 제외)."""
+    rain = rain_conflicts(sit)
+    ids = {s.id for s in rain}
+    return rain + [s for s in sit.todo if s.place.id in sit.avoid and not s.fixed and s.id not in ids]
 
 
 def rain_conflicts(sit: Situation) -> list[Stop]:
@@ -261,7 +282,7 @@ class Workbench:
         return {s.place.id for d in self.sit.trip.days for s in d.stops}
 
     def find_places(self, near_stop_id: str | None = None, side: str | None = None,
-                    indoor_only: bool = True) -> list[dict]:
+                    indoor_only: bool = True, kinds: list[str] | None = None) -> list[dict]:
         """바꿀 후보. 식당은 식당끼리, 이날 여는 곳만.
         실내만 찾을 땐 비 오는 날 태그 먼저. 그다음 원래 장소와 태그가 겹치는 곳 → 볼거리 → 영업시간 아는 곳 → 가까운 순."""
         sit = self.sit
@@ -274,6 +295,8 @@ class Workbench:
         for p in self.tools.all_places():
             if p.id in used or is_meal(p) != meal or on_chuja(p) or SKIP_TAGS & set(p.tags):
                 continue
+            if p.id in sit.avoid or (kinds and kind(p) not in kinds):
+                continue
             if indoor_only and p.indoor != "indoor":
                 continue
             if side and side_of(_point(p)) != side:
@@ -285,7 +308,7 @@ class Workbench:
             if not side and km > NEAR_KM:
                 continue
             # 후보가 많아 길찾기 대신 직선거리로 어림. 실제 이동시간은 make_option 에서 다시 본다
-            if _estimate_minutes(km, sit.trip.mode) > MAX_MOVE_MINUTES:
+            if _estimate_minutes(km, sit.trip.mode) > sit.max_move:
                 continue
             out.append((km, p))
         out.sort(key=lambda x: (not (indoor_only and RAIN_TAGS & set(x[1].tags)),
@@ -311,10 +334,12 @@ class Workbench:
         if isinstance(day, str):
             return {"ok": False, "reason": day}
         new_ids = set(replace.values())
+        cap = self.sit.max_move
         for j, s in enumerate(day.stops):
-            if j and s.place.id in new_ids and day.legs[j - 1].minutes > MAX_MOVE_MINUTES:
-                return {"ok": False, "reason": f"{s.place.name}까지 이동 {day.legs[j - 1].minutes}분 "
-                                               f"({MAX_MOVE_MINUTES}분 넘음)"}
+            if j and s.place.id in new_ids and day.legs[j - 1].minutes > cap:
+                return {"ok": False, "reason": f"{s.place.name}까지 이동 {day.legs[j - 1].minutes}분 ({cap}분 넘음)"}
+        if bad := _avoided(self.sit, day):
+            return {"ok": False, "reason": f"{bad.place.name}: 여행자가 빼 달라고 한 곳"}
         oid = f"o{len(self.options) + 1}"
         self.options[oid] = day
         return {"ok": True, "option_id": oid,
@@ -329,15 +354,15 @@ def rule_plan(bench: Workbench, prefs: list[str] | None = None) -> list[tuple[st
     """(option_id, 문구). 순서 바꾸기 / 근처 실내 / 비 안 오는 쪽. 취향은 아직 안 본다."""
     sit = bench.sit
     out = []
-    conflicts = rain_conflicts(sit)
+    conflicts = to_replace(sit)
     r = bench.make_option({})
     if r["ok"]:
         label = "비 오는 동안 실내부터 가도록 순서 바꾸기" if conflicts else "지금 나와서 다음 일정으로"
         out.append((r["option_id"], label))
 
-    def swap(side: str | None, avoid: set[str] = frozenset()) -> dict | None:
+    def swap(side: str | None, avoid: set[str] = frozenset(), kinds: list[str] | None = None) -> dict | None:
         # avoid: 이미 낸 안에 쓴 분류. 두 번째 실내 안은 다른 종류로
-        cands = {c.id: [x["place_id"] for x in bench.find_places(c.id, side, indoor_only=side is None)
+        cands = {c.id: [x["place_id"] for x in bench.find_places(c.id, side, indoor_only=side is None, kinds=kinds)
                         if x["category"] not in avoid]
                  for c in conflicts}
         for k in range(NEARBY_LIMIT):
@@ -355,17 +380,24 @@ def rule_plan(bench: Workbench, prefs: list[str] | None = None) -> list[tuple[st
         return None
 
     by_id = {p.id: p for p in bench.tools.all_places()}
-    indoor = swap(None)
+    # "박물관 말고 카페" -> 원하는 종류 안을 맨 앞에, 다른 안에도 뺀 곳과 같은 종류(박물관)는 다시 안 넣는다
+    banned: set[str] = set()
+    if sit.wish and sit.wish.want_kinds:
+        want = list(sit.wish.want_kinds)
+        banned = {kind(by_id[i]) for i in sit.avoid if i in by_id} - set(want)
+        if w := swap(None, kinds=want):
+            out.insert(0, (w["option_id"], "·".join(KIND_NAME.get(k, k) for k in want) + " 쪽으로 바꾸기"))
+    indoor = swap(None, banned)
     if indoor:
         out.append((indoor["option_id"], "비 맞는 곳을 근처 실내로 바꾸기"))
     here = side_of(sit.origin)
     other = "east" if here == "west" else "west"
     # 비 맞는 시간에 저쪽은 비가 안 올 때만
     hours = {h for c in conflicts for h in range(c.start.hour, max(c.end.hour, c.start.hour + 1))}
-    if not sit.rainy[other] & hours and (r := swap(other)):
+    if not sit.rainy[other] & hours and (r := swap(other, banned)):
         out.append((r["option_id"], f"비 안 오는 {SIDE_NAME[other]}으로 옮기기"))
     # 비 안 오는 쪽이 멀어서 빠지면 선택지가 하나뿐이라, 종류가 다른 근처 실내로 한 안 더
-    if indoor and len(out) < MAX_OPTIONS and (r := swap(None, indoor["kinds"])):
+    if indoor and len(out) < MAX_OPTIONS and (r := swap(None, indoor["kinds"] | banned)):
         out.append((r["option_id"], "다른 종류 실내로 바꾸기"))
     return out
 
@@ -380,6 +412,7 @@ INSTRUCTIONS = """제주 렌터카 여행 중에 비가 와서 남은 일정을 
 - 선택지는 서로 달라야 한다: 순서만 바꾸기 / 근처 실내로 바꾸기 / 종류가 다른 근처 실내로 바꾸기(예: 미술관 대신 카페) / 비 안 오는 쪽으로 옮기기 중에서
 - 바꾼 장소로 가는 이동은 40분까지. 더 멀면 make_option 이 ok=false 를 준다
 - 다 만들면 finish 로 option_id 와 한 줄 문구(여행자에게 보일 말, 25자 안쪽)를 낸다
+- '여행자 요청'이 있으면 그걸 가장 먼저 맞춘다. 원하는 종류는 find_places 의 kinds 로 찾고, 빼 달라고 한 곳은 쓰지 않는다
 """
 
 TOOLS = [
@@ -389,6 +422,8 @@ TOOLS = [
          "near_stop_id": {"type": "string", "description": "이 일정 근처에서 찾기"},
          "side": {"type": "string", "enum": ["west", "east"], "description": "이쪽에서만 찾기"},
          "indoor_only": {"type": "boolean", "description": "실내만 (기본 true)"},
+         "kinds": {"type": "array", "items": {"type": "string", "enum": list(KIND_NAME)},
+                   "description": "이 종류만 (문화시설=박물관·미술관·전시, 레포츠=체험)"},
      }}},
     {"name": "make_option",
      "description": "남은 일정에서 replace 대로 장소를 바꾸고 순서·시각을 다시 짠 뒤 검사한다. replace 가 비면 순서만 바꾼다.",
@@ -419,6 +454,15 @@ def _brief(sit: Situation, prefs: list[str]) -> str:
         lines.append(f"지금 있는 {sit.cut.place.name}(실외)은 비 때문에 {sit.cut.end:%H:%M}에 끝냄")
     conflicts = rain_conflicts(sit)
     lines.append("비 맞는 일정: " + (", ".join(s.id for s in conflicts) or "없음"))
+    if sit.wish:
+        w = sit.wish
+        lines.append(f"여행자 요청: \"{w.text}\"")
+        if w.avoid_place_ids:
+            lines.append("빼 달라고 한 곳: " + ", ".join(w.avoid_place_ids))
+        if w.want_kinds:
+            lines.append("원하는 종류: " + ", ".join(w.want_kinds))
+        if w.closer:
+            lines.append(f"더 가까운 곳으로 (바꾼 장소까지 {CLOSER_MOVE_MINUTES}분까지)")
     return "\n".join(lines)
 
 
@@ -478,7 +522,7 @@ class LLMReplanner:
         try:
             if name == "find_places":
                 return bench.find_places(args.get("near_stop_id"), args.get("side"),
-                                         args.get("indoor_only", True)), False
+                                         args.get("indoor_only", True), args.get("kinds")), False
             if name == "make_option":
                 replace = args.get("replace") or {}
                 if not isinstance(replace, dict):
@@ -500,6 +544,12 @@ def _changed(before: Day, after: Day) -> list[str]:
     return [s.id for s in after.stops if old.get(s.id) != (s.place.id, s.start, s.end)]
 
 
+def _avoided(sit: Situation, day: Day) -> Stop | None:
+    """빼 달라고 한 곳이 아직 안 간 일정에 남아 있으면 그 일정 (예약은 못 빼니 봐준다)."""
+    frozen = {s.id for s in sit.done} | {s.id for s in sit.todo if s.fixed}
+    return next((s for s in day.stops if s.place.id in sit.avoid and s.id not in frozen), None)
+
+
 def _keeps_frozen(sit: Situation, day: Day) -> bool:
     by_id = {s.id: s for s in day.stops}
     return (day.stops[: len(sit.done)] == sit.done
@@ -508,7 +558,7 @@ def _keeps_frozen(sit: Situation, day: Day) -> bool:
 
 def replan_rain(req: t.ReplanIn, tools: MockToolbox, planner=None, prefs: list[str] | None = None) -> t.ReplanOut:
     sit = situation(req, tools)
-    if sit is None or not (rain_conflicts(sit) or sit.cut):
+    if sit is None or not (to_replace(sit) or sit.cut):
         return t.ReplanOut(options=[])
     bench = Workbench(sit, tools)
     options, seen = [], set()
@@ -516,7 +566,8 @@ def replan_rain(req: t.ReplanIn, tools: MockToolbox, planner=None, prefs: list[s
     def take(picked: list[tuple[str, str]]):
         for oid, label in picked:
             day = bench.options.get(oid)
-            if len(options) == MAX_OPTIONS or day is None or not _keeps_frozen(sit, day) or errors(sit, day):
+            if (len(options) == MAX_OPTIONS or day is None or not _keeps_frozen(sit, day) or errors(sit, day)
+                    or _avoided(sit, day)):
                 continue
             key = tuple((s.place.id, s.start) for s in day.stops)
             if key in seen:

@@ -2,16 +2,43 @@ import datetime as dt
 
 import pytest
 
-from app.agent.understand import LLMUnderstander, rule_kind, understand
+from app.agent import graph, replan
+from app.agent.understand import LLMUnderstander, _Read, answer, rule_kind, understand
+from app.sample import load_places
 from app.schemas import tools as t
+from app.schemas.itinerary import Place
+from app.tools.mock import MockToolbox
 
-AT = dt.datetime(2026, 12, 17, 13, 30)
-SAGYE = t.LatLng(lat=33.2285, lng=126.3088)
+AT = dt.datetime(2026, 11, 3, 11, 30)
+WEST = t.LatLng(lat=33.39, lng=126.24)
+GALLERY = Place(id="t-gallery", name="한림 실내 전시관", lat=33.40, lng=126.26, category="문화시설",
+                indoor="indoor", typical_stay_minutes=60)
 
 
-def ask(message, llm=None):
-    return understand(t.UnderstandIn(message=message, at=AT, location=SAGYE), llm)
+@pytest.fixture(scope="module")
+def trip():
+    # 서쪽 하루: 아르떼(10시) → 갈치조림(12시, 예약) → 협재(실외) → 한림공원 → 새별오름(실외)
+    req = t.TripRequest(region="jeju", start_date="2026-11-03", end_date="2026-11-03")
+    return graph.run_planning(req, MockToolbox()).trip
 
+
+@pytest.fixture(scope="module")
+def options(trip):
+    # 0: 근처 실내 (샘플 오션뷰 카페), 1: 다른 종류 실내 (한림 실내 전시관)
+    tools = MockToolbox(rain={"west": {13, 14}}, places=(*load_places(), GALLERY))
+    event = t.TripEvent(type="rain", at=AT, location=WEST)
+    out = replan.replan_rain(t.ReplanIn(trip=trip, event=event), tools).options
+    assert [o.label for o in out] == ["비 맞는 곳을 근처 실내로 바꾸기", "다른 종류 실내로 바꾸기"]
+    return out
+
+
+def ask(message, trip=None, options=(), llm=None, at=AT, history=()):
+    req = t.UnderstandIn(message=message, at=at, location=WEST, trip=trip, shown_options=list(options),
+                         history=list(history))
+    return understand(req, llm)
+
+
+# ---------------------------------------------------------------- 새 상황
 
 @pytest.mark.parametrize("message", [
     "비 와", "비와", "비가 와요", "비 오네", "갑자기 비가 엄청 쏟아져", "빗방울 떨어진다",
@@ -39,7 +66,7 @@ def test_none(message):
 def test_rain_event_goes_to_replan_as_is():
     out = ask("비 와")
     assert out.kind == "rain" and out.source == "rule"
-    assert out.event == t.TripEvent(type="rain", at=AT, location=SAGYE, message="비 와")
+    assert out.event == t.TripEvent(type="rain", at=AT, location=WEST, message="비 와")
 
 
 def test_none_has_no_event():
@@ -47,36 +74,133 @@ def test_none_has_no_event():
     assert out.kind == "none" and out.event is None
 
 
-class _Parsed:
-    def __init__(self, kind):
-        self.parsed_output = None if kind is None else type("P", (), {"kind": kind})()
+# ---------------------------------------------------------------- 선택지 보여 준 뒤
 
+@pytest.mark.parametrize("message, index", [
+    ("첫 번째로 할게", 0), ("1번", 0), ("두 번째가 낫다", 1), ("마지막 거", 1),
+    ("전시관 좋다", 1), ("오션뷰 카페로 가자", 0),
+])
+def test_choose(trip, options, message, index):
+    out = ask(message, trip, options)
+    assert out.kind == "choose" and out.option_index == index
+
+
+def test_yes_picks_the_only_option(trip, options):
+    assert ask("그걸로 하자", trip, options[:1]).option_index == 0
+    # 둘 중 어느 건지 모르면 고르지 않는다
+    assert ask("그걸로 하자", trip, options).kind != "choose"
+
+
+@pytest.mark.parametrize("message", ["그냥 원래대로 갈래", "안 바꿀래", "취소"])
+def test_keep(trip, options, message):
+    assert ask(message, trip, options).kind == "keep"
+
+
+def test_revise_kind_swap(trip, options):
+    out = ask("전시관 말고 카페 같은 데", trip, options)
+    assert out.kind == "revise"
+    assert out.wish.avoid_place_ids == ["t-gallery"]
+    assert out.wish.want_kinds == ["카페"] and not out.wish.closer
+    assert out.event.type == "rain" and out.wish.text == "전시관 말고 카페 같은 데"
+
+
+def test_revise_by_kind_word(trip, options):
+    out = ask("박물관 이런 거 말고 체험할 수 있는 데", trip, options)
+    assert out.wish.avoid_place_ids == ["t-gallery"] and out.wish.want_kinds == ["레포츠"]
+
+
+def test_revise_too_far_avoids_all_shown(trip, options):
+    out = ask("너무 멀어", trip, options)
+    assert out.kind == "revise" and out.wish.closer
+    assert set(out.wish.avoid_place_ids) == {"sample-r04", "t-gallery"}
+
+
+def test_revise_without_options_names_trip_place(trip):
+    out = ask("협재 말고 다른 데", trip)
+    assert out.kind == "revise" and out.wish.avoid_place_ids == ["jeju-013"]
+
+
+def test_wish_feeds_replan(trip, options):
+    out = ask("전시관 말고 카페 같은 데", trip, options)
+    tools = MockToolbox(rain={"west": {13, 14}}, places=(*load_places(), GALLERY))
+    again = replan.replan_rain(t.ReplanIn(trip=trip, event=out.event, wish=out.wish), tools).options
+    assert again and again[0].label == "카페 쪽으로 바꾸기"
+    for o in again:
+        stops = o.trip.days[0].stops
+        assert "t-gallery" not in {s.place.id for s in stops}
+        # 뺀 곳과 같은 종류(문화시설)는 다른 안에도 다시 안 들어온다
+        assert not [s for s in stops if s.id in o.changed_stop_ids and s.place.category == "문화시설"]
+
+
+# ---------------------------------------------------------------- 질문
+
+def test_question_parking_named(trip):
+    out = ask("한림공원 주차돼?", trip)
+    assert out.kind == "question" and out.place_id == "jeju-014"
+    assert out.answer == "한림공원 주차장 있어요."
+
+
+def test_question_there_means_current_or_next(trip):
+    # 11:30 엔 일정 사이 -> 다음 일정(갈치조림)
+    out = ask("거기 몇 시까지 해?", trip)
+    assert out.place_id == "sample-r05" and "열어요" in out.answer
+
+
+def test_question_fee(trip):
+    assert ask("아르떼뮤지엄 입장료 얼마야", trip).answer == "아르떼뮤지엄 제주 입장료는 17,000원이에요."
+
+
+def test_answers_never_guess():
+    blank = Place(id="x", name="모르는 곳", lat=33.4, lng=126.5)
+    day = dt.date(2026, 11, 3)
+    assert "확인이 안 돼요" in answer(blank, "hours", day)
+    assert "확인이 안 돼요" in answer(blank, "parking", day)
+    assert "확인이 안 돼요" in answer(blank, "fee", day)
+    closed = blank.model_copy(update={"closed_weekdays": [day.weekday()]})
+    assert "쉬는 날" in answer(closed, "hours", day)
+    assert "모르겠어요" in answer(None, "hours", day)
+
+
+# ---------------------------------------------------------------- LLM
 
 class _Client:
-    def __init__(self, kind=None, error=None):
-        self.kind, self.error, self.calls = kind, error, []
+    def __init__(self, read=None, error=None):
+        self.read, self.error, self.calls = read, error, []
         self.messages = self
 
     def parse(self, **kw):
         self.calls.append(kw)
         if self.error:
             raise self.error
-        return _Parsed(self.kind)
+        return type("R", (), {"parsed_output": self.read})()
 
 
-def test_llm_decides_when_available():
-    client = _Client(kind="free_time")
-    out = ask("여기서 좀 더 놀다 갈까", LLMUnderstander(client=client))
-    assert out.kind == "free_time" and out.source == "llm"
-    assert out.event.type == "free_time"
-    assert client.calls[0]["messages"] == [{"role": "user", "content": "여기서 좀 더 놀다 갈까"}]
+def test_llm_sees_options_history_and_trip(trip, options):
+    client = _Client(_Read(kind="choose", option_index=1))
+    history = [t.ChatTurn(role="pibot", text="두 가지 있어요"), t.ChatTurn(role="user", text="전시관 괜찮다")]
+    out = ask("아까 말한 그거로", trip, options, LLMUnderstander(client=client), history=history)
+    assert out.kind == "choose" and out.option_index == 1 and out.source == "llm"
+    content = client.calls[0]["messages"][0]["content"]
+    assert "t-gallery 한림 실내 전시관" in content and "사용자: 전시관 괜찮다" in content and "협재해수욕장" in content
+
+
+def test_llm_bad_index_falls_back_to_rule(trip, options):
+    out = ask("첫 번째로", trip, options, LLMUnderstander(client=_Client(_Read(kind="choose", option_index=7))))
+    assert out.kind == "choose" and out.option_index == 0 and out.source == "rule"
+
+
+def test_llm_unknown_place_ids_are_dropped(trip, options):
+    read = _Read(kind="revise", avoid_place_ids=["t-gallery", "made-up"], want_kinds=["카페"])
+    out = ask("전시관 말고 카페", trip, options, LLMUnderstander(client=_Client(read)))
+    assert out.wish.avoid_place_ids == ["t-gallery"]
+
+
+def test_llm_question_answer_comes_from_data(trip):
+    read = _Read(kind="question", place_id="jeju-013", topic="parking")
+    out = ask("거기 주차 돼?", trip, llm=LLMUnderstander(client=_Client(read)))
+    assert out.answer == "협재해수욕장 주차장 있어요."
 
 
 def test_llm_failure_falls_back_to_rule():
-    out = ask("비 와", LLMUnderstander(client=_Client(error=RuntimeError("no credit"))))
+    out = ask("비 와", llm=LLMUnderstander(client=_Client(error=RuntimeError("no credit"))))
     assert out.kind == "rain" and out.source == "rule"
-
-
-def test_llm_empty_result_falls_back_to_rule():
-    out = ask("시간 남는데 뭐 하지", LLMUnderstander(client=_Client(kind=None)))
-    assert out.kind == "free_time" and out.source == "rule"
