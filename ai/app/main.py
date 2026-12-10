@@ -35,6 +35,12 @@ def plan_trip(req: t.TripRequest):
     return entry.plan_trip(req)
 
 
+@app.post("/agent/understand", response_model=t.UnderstandOut, dependencies=internal,
+          summary="채팅 한 줄을 상황으로 알아듣는다 (비 → replan, 빈 시간 → fill-gap)", operation_id="understand")
+def understand(req: t.UnderstandIn):
+    return entry.understand(req)
+
+
 @app.post("/agent/replan", response_model=t.ReplanOut, dependencies=internal,
           summary="여행 중 상황에 맞춰 남은 일정을 다시 짠다 (선택지 2~3개)", operation_id="replan")
 def replan(req: t.ReplanIn):

@@ -40,7 +40,27 @@ def test_plan_trip():
     assert len(res.json()["trip"]["days"]) == 2
 
 
-def test_replan_not_ready_yet():
-    req = {"trip": TRIP, "event": {"type": "rain", "at": "2026-11-03T14:00:00",
+def test_replan_rain():
+    # 실외 일정이 없으면 바꿀 게 없어서 선택지 0개
+    req = {"trip": TRIP, "event": {"type": "rain", "at": "2026-11-03T09:00:00",
                                    "location": {"lat": 33.4, "lng": 126.3}}}
+    res = client.post("/agent/replan", json=req)
+    assert res.status_code == 200
+    assert res.json() == {"options": []}
+
+
+def test_replan_other_events_not_ready_yet():
+    req = {"trip": TRIP, "event": {"type": "waiting", "at": "2026-11-03T14:00:00",
+                                   "location": {"lat": 33.4, "lng": 126.3}, "minutes": 40}}
     assert client.post("/agent/replan", json=req).status_code == 501
+
+
+def test_understand_rain_event_fits_replan():
+    req = {"message": "비 와", "at": "2026-11-03T14:00:00", "location": {"lat": 33.4, "lng": 126.3}}
+    res = client.post("/agent/understand", json=req)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["kind"] == "rain" and body["source"] == "rule"
+    # 백엔드는 event 를 그대로 /agent/replan 에 넣는다
+    replan_req = {"trip": TRIP, "event": body["event"]}
+    assert client.post("/agent/replan", json=replan_req).status_code in (200, 501)

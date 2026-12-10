@@ -3,6 +3,9 @@
 import logging
 
 from app.agent import gap, graph, search
+from app.agent import replan as replan_
+from app.agent import understand as understand_
+from app.agent.select import default_selector
 from app.agent.validator import check_trip
 from app.config import settings
 from app.places import all_places
@@ -22,11 +25,20 @@ def default_tools() -> MockToolbox:
 
 
 def plan_trip(req: t.TripRequest, tools: MockToolbox | None = None) -> t.PlanTripOut:
-    return graph.run_planning(req, tools or default_tools())
+    # Anthropic 키가 있으면 LLM 이 장소를 고르고, 없으면 규칙
+    return graph.run_planning(req, tools or default_tools(), default_selector())
 
 
-def replan(req: t.ReplanIn) -> t.ReplanOut:
-    raise NotImplementedError
+def replan(req: t.ReplanIn, tools: MockToolbox | None = None) -> t.ReplanOut:
+    # 지금은 비만. 웨이팅·지연·피곤 등은 아직 501
+    if req.event.type != "rain":
+        raise NotImplementedError
+    return replan_.replan_rain(req, tools or default_tools(), replan_.default_replanner())
+
+
+def understand(req: t.UnderstandIn) -> t.UnderstandOut:
+    # Anthropic 키가 있으면 LLM 이 분류, 없거나 실패하면 단어 규칙
+    return understand_.understand(req, understand_.default_understander())
 
 
 def fill_gap(req: t.FillGapIn, tools: MockToolbox | None = None) -> t.FillGapOut:

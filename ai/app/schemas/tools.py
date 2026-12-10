@@ -181,21 +181,81 @@ class TripEvent(BaseModel):
     message: str | None = None
 
 
+# 다시 짤 때 원하는 종류. 문화시설=박물관·미술관·전시, 레포츠=체험·액티비티
+WantKind = Literal["카페", "문화시설", "레포츠", "쇼핑", "관광지"]
+
+
+class ReplanWish(BaseModel):
+    """선택지를 보고 사용자가 '미술관 말고 카페', '너무 멀어'처럼 다시 짜 달라고 한 것."""
+
+    # 사용자가 한 말 그대로. LLM 재계획이 읽는다
+    text: str
+    # 빼 달라고 한 장소
+    avoid_place_ids: list[str] = Field(default_factory=list)
+    want_kinds: list[WantKind] = Field(default_factory=list)
+    # 더 가까운 곳으로 (바꾼 장소까지 이동 20분까지)
+    closer: bool = False
+
+
 class ReplanIn(BaseModel):
     trip: Trip
     event: TripEvent
+    wish: ReplanWish | None = Field(default=None, description="/agent/understand 가 revise 로 돌려준 wish 를 그대로")
 
 
 class ReplanOption(BaseModel):
     label: str
     trip: Trip
     changed_stop_ids: list[str]
-    violations: list[Violation] = Field(default_factory=list)
+    # 이미 검사한 결과. /tools/validate-trip 으로 다시 검사하지 않아도 된다
+    # (비는 장소가 있는 쪽 예보로 본다. validate-trip 은 아직 날짜 단위)
+    violations: list[Violation] = Field(
+        default_factory=list,
+        description="이미 검사한 결과. validate-trip 으로 다시 검사하지 않아도 됨. 비는 장소가 있는 쪽 예보 기준",
+    )
 
 
 class ReplanOut(BaseModel):
     # 2~3개. 사용자가 고른다.
     options: list[ReplanOption]
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "pibot"]
+    text: str
+
+
+class UnderstandIn(BaseModel):
+    # 사용자가 채팅에 쓴 말 그대로
+    message: str
+    at: dt.datetime
+    location: LatLng
+    # 이 말 바로 앞의 대화. 최근 6줄까지 본다
+    history: list[ChatTurn] = Field(default_factory=list)
+    # 직전에 보여 준 재계획 선택지 ("첫 번째로", "미술관 말고"를 알아듣는 데 쓴다)
+    shown_options: list[ReplanOption] = Field(default_factory=list)
+    # 지금 여행 일정. "거기 주차돼?" 같은 질문에 답하는 데 쓴다
+    trip: Trip | None = None
+
+
+UnderstandKind = Literal["rain", "free_time", "choose", "revise", "keep", "question", "none"]
+
+
+class UnderstandOut(BaseModel):
+    kind: UnderstandKind = Field(description=(
+        "rain: event 로 /agent/replan. free_time: event 의 시각·위치로 /agent/fill-gap. "
+        "choose: shown_options[option_index] 를 반영. revise: event·wish 로 /agent/replan 다시. "
+        "keep: 바꾸지 않음. question: answer 를 그대로 보여 줌. none: 일정과 상관없는 말"))
+    # rain·free_time·revise 일 때
+    event: TripEvent | None = None
+    # choose 일 때. shown_options 의 순번 (0부터)
+    option_index: int | None = None
+    # revise 일 때
+    wish: ReplanWish | None = None
+    # question 일 때. 무엇에 대한 질문인지와 답 (데이터에 없으면 '확인 안 됨'이라고 답한다)
+    place_id: str | None = None
+    answer: str | None = None
+    source: Literal["llm", "rule"] = Field(description="LLM 이 알아들었는지, 키가 없거나 실패해서 규칙으로 했는지")
 
 
 class FillGapIn(BaseModel):
