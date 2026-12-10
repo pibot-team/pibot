@@ -1387,6 +1387,10 @@
             "type": "string",
             "enum": [
               "rain",
+              "delay",
+              "waiting",
+              "tired",
+              "closed",
               "free_time",
               "choose",
               "revise",
@@ -1395,7 +1399,7 @@
               "none"
             ],
             "title": "Kind",
-            "description": "rain: event 로 /agent/replan. free_time: event 의 시각·위치로 /agent/fill-gap. choose: shown_options[option_index] 를 반영. revise: event·wish 로 /agent/replan 다시. keep: 바꾸지 않음. question: answer 를 그대로 보여 줌. none: 일정과 상관없는 말"
+            "description": "rain·delay·waiting·tired·closed: event 로 /agent/replan. free_time: event 의 시각·위치로 /agent/fill-gap. choose: shown_options[option_index] 를 반영. revise: event·wish 로 /agent/replan 다시. keep: 바꾸지 않음. question: answer 를 그대로 보여 줌. none: 일정과 상관없는 말"
           },
           "event": {
             "anyOf": [

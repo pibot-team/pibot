@@ -17,7 +17,14 @@ WEST = t.LatLng(lat=33.39, lng=126.24)
 def trip():
     # 서쪽 하루: 아르떼(10시, 지남) → 갈치조림(12시, 예약) → 협재(실외) → 한림공원 → 새별오름(실외)
     req = t.TripRequest(region="jeju", start_date="2026-11-03", end_date="2026-11-03")
-    return graph.run_planning(req, MockToolbox()).trip
+    return reserve_lunch(graph.run_planning(req, MockToolbox()).trip)
+
+
+def reserve_lunch(trip):
+    """일정 짜기는 점심을 예약으로 두지 않는다. 사용자가 점심을 예약한 경우로 만든다."""
+    day = trip.days[0]
+    stops = [s.model_copy(update={"fixed": True}) if s.start == dt.time(12) else s for s in day.stops]
+    return trip.model_copy(update={"days": [day.model_copy(update={"stops": stops})]})
 
 
 # 샘플엔 협재 근처 실내가 카페 하나뿐이라, 종류가 다른 실내 안을 보려고 하나 더
@@ -141,8 +148,8 @@ def test_find_places_same_kind_and_not_in_trip(trip):
     assert not used & {f["place_id"] for f in found}
 
 
-def test_other_events_not_ready(trip):
-    req = t.ReplanIn(trip=trip, event=t.TripEvent(type="waiting", at=AT, location=WEST, minutes=40))
+def test_free_time_goes_to_fill_gap_not_replan(trip):
+    req = t.ReplanIn(trip=trip, event=t.TripEvent(type="free_time", at=AT, location=WEST))
     with pytest.raises(NotImplementedError):
         entry.replan(req, MockToolbox())
 

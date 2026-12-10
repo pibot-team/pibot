@@ -206,6 +206,7 @@ class ReplanIn(BaseModel):
 class ReplanOption(BaseModel):
     label: str
     trip: Trip
+    # 시각·장소가 바뀌었거나 새로 들어간 일정과, 빠진 일정 (빠진 건 trip 에 없다)
     changed_stop_ids: list[str]
     # 이미 검사한 결과. /tools/validate-trip 으로 다시 검사하지 않아도 된다
     # (비는 장소가 있는 쪽 예보로 본다. validate-trip 은 아직 날짜 단위)
@@ -238,15 +239,16 @@ class UnderstandIn(BaseModel):
     trip: Trip | None = None
 
 
-UnderstandKind = Literal["rain", "free_time", "choose", "revise", "keep", "question", "none"]
+UnderstandKind = Literal["rain", "delay", "waiting", "tired", "closed", "free_time",
+                         "choose", "revise", "keep", "question", "none"]
 
 
 class UnderstandOut(BaseModel):
     kind: UnderstandKind = Field(description=(
-        "rain: event 로 /agent/replan. free_time: event 의 시각·위치로 /agent/fill-gap. "
+        "rain·delay·waiting·tired·closed: event 로 /agent/replan. free_time: event 의 시각·위치로 /agent/fill-gap. "
         "choose: shown_options[option_index] 를 반영. revise: event·wish 로 /agent/replan 다시. "
         "keep: 바꾸지 않음. question: answer 를 그대로 보여 줌. none: 일정과 상관없는 말"))
-    # rain·free_time·revise 일 때
+    # 상황(rain·delay·waiting·tired·closed·free_time)과 revise 일 때
     event: TripEvent | None = None
     # choose 일 때. shown_options 의 순번 (0부터)
     option_index: int | None = None

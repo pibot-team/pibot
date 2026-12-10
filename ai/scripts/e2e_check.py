@@ -91,5 +91,32 @@ print("\n== 6. 빈 시간 (15:00~17:00)")
 g = entry.fill_gap(t.FillGapIn(location=ev.location, now=dt.datetime.combine(D0, dt.time(15)), until=dt.datetime.combine(D0, dt.time(17))))
 print("  ", [s.place.name for s in g.suggestions])
 
+print("\n== 7. 늦음·웨이팅·피곤·문 닫음 (2일차)")
+d2 = trip.days[1]
+st = d2.stops
+mid = st[len(st) // 2]
+cases = [
+    ("delay", dt.datetime.combine(d2.date, mid.start), mid.place, 30, None),
+    ("waiting", dt.datetime.combine(d2.date, mid.start), mid.place, 40, mid.place.id),
+    ("tired", dt.datetime.combine(d2.date, st[1].end), st[1].place, None, None),
+    ("closed", dt.datetime.combine(d2.date, mid.start), mid.place, None, mid.place.id),
+]
+for typ, when, where, minutes, pid in cases:
+    ev = t.TripEvent(type=typ, at=when, location=t.LatLng(lat=where.lat, lng=where.lng), minutes=minutes, place_id=pid)
+    t0 = time.time()
+    rp = entry.replan(t.ReplanIn(trip=trip, event=ev))
+    print(f"  [{typ} {when:%H:%M} {where.name}] {time.time()-t0:.1f}초, 선택지 {len(rp.options)}개")
+    if not rp.options:
+        bad(f"{typ}: 선택지 없음")
+    for o in rp.options:
+        day = o.trip.days[1]
+        print(f"   - {o.label} | " + " → ".join(f"{s.start:%H:%M} {s.place.name}" for s in day.stops))
+        errs = [v.message for v in o.violations if v.severity == "error"]
+        if errs:
+            bad(f"{typ} [{o.label}] 오류: {errs}")
+        past = [s for s in d2.stops if dt.datetime.combine(d2.date, s.end) <= when]
+        if any(s not in day.stops for s in past):
+            bad(f"{typ} [{o.label}] 지난 일정이 바뀜")
+
 print("\n== 결과:", "문제 없음" if not problems else f"문제 {len(problems)}개")
 for p in problems: print("  -", p)
