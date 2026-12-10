@@ -35,6 +35,8 @@ class Place(BaseModel):
     fee: int | None = None
     tags: list[str] = Field(default_factory=list)
     source: str | None = None
+    # 관광공사 대표 사진 1장 (https). 없는 곳이 많다. 쓸 때 "사진 한국관광공사" 표시
+    image_url: str | None = None
 
 
 class Stop(BaseModel):

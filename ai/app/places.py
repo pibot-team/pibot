@@ -8,19 +8,27 @@ from app.sample import load_places
 from app.schemas.itinerary import Place
 
 COLUMNS = ["id", "name", "lat", "lng", "category", "indoor", "hours", "closed_weekdays",
-           "other_closures", "notices", "parking", "typical_stay_minutes", "fee", "visitjeju_tags"]
+           "other_closures", "notices", "parking", "typical_stay_minutes", "fee", "visitjeju_tags", "image_url"]
 QUERY = f"SELECT {', '.join(COLUMNS)} FROM places"
+
+
+def https(url: str | None) -> str | None:
+    """앱은 http 이미지를 못 띄운다. 관광공사 이미지 서버는 https 도 같은 주소로 준다."""
+    if not url:
+        return None
+    return "https://" + url[len("http://"):] if url.startswith("http://") else url
 
 
 def _row(r: tuple) -> Place:
     (pid, name, lat, lng, category, indoor, hours, weekly, other, notices,
-     parking, stay, fee, tags) = r
+     parking, stay, fee, tags, image_url) = r
     return Place(
         id=pid, name=name, lat=lat, lng=lng, category=category, indoor=indoor,
         hours=Hours.model_validate(hours) if hours else None,
         closed_weekdays=list(weekly) if weekly is not None else None,
         other_closures=list(other), notices=[Notice.model_validate(n) for n in notices],
         parking=parking, typical_stay_minutes=stay, fee=fee, tags=list(tags), source="tourapi",
+        image_url=https(image_url),
     )
 
 
