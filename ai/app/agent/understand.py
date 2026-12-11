@@ -28,12 +28,35 @@ HISTORY_TURNS = 6
 # "비행기", "비자림", "비싸" 같은 말과 안 헷갈리게 비 뒤에 오는 말까지 본다
 RAIN = re.compile(r"비\s*(가|와|오|옴|온|내|쏟|많이|엄청|너무|맞|때문)|빗(방울|줄기|길)|소나기|폭우|장대비|우산|장마")
 NOT_RAIN = re.compile(r"비\s*(안|그쳤|그침|멈췄|그치)|비\s*(가\s*)?(안\s*(와|오|옴)|그쳤)")
+# 늦음·웨이팅·피곤·문 닫음. 문 닫음은 "몇 시에 닫아?" 같은 질문과 안 헷갈리게 지난 일로 말할 때만
+DELAY = re.compile(r"늦(었|어|을\s*것|게\s*(됐|생겼|도착)|어질|어져)|지각|차\s*(가\s*)?막|길\s*(이\s*)?막|막혀|밀렸|늦잠")
+WAITING = re.compile(r"웨이팅|대기\s*(가|만|\d)|줄\s*(이|을)?\s*(길|엄청|서|섰)|기다려야|기다리래")
+TIRED = re.compile(r"피곤|힘들|지쳤|지친|지쳐|쉬고\s*싶|다리\s*(가\s*)?아|졸려|기운\s*(이\s*)?없|체력")
+CLOSED = re.compile(r"문\s*(을\s*)?(닫았|닫혀|잠겨|안\s*열었)|닫았(어|네|더라|대|다)|휴무(래|라|네|더라|였)"
+                    r"|쉬는\s*날이(래|네|더라|었)|영업\s*(을\s*)?안\s*(해|하네|한대|하더라)|폐업|임시\s*휴업")
+MINUTES = re.compile(r"(\d+)\s*분")
+HOUR = re.compile(r"(한|1|두|2)\s*시간(\s*반)?")
+EVENT_KINDS = (("closed", CLOSED), ("waiting", WAITING), ("delay", DELAY), ("tired", TIRED))
+
+
+def _minutes(text: str) -> int | None:
+    if m := MINUTES.search(text):
+        extra = int(m.group(1))
+        h = HOUR.search(text[: m.start()])
+        return (60 * (1 if h.group(1) in "한1" else 2) if h else 0) + extra
+    if h := HOUR.search(text):
+        return 60 * (1 if h.group(1) in "한1" else 2) + (30 if h.group(2) else 0)
+    return None
+
+
 FREE_TIME = re.compile(
     r"시간\s*(이\s*)?(좀\s*|많이\s*)?(남|비|떠|여유)|할\s*(게|거)\s*없|(뭐|머)\s*하지|심심|일찍\s*(끝|나왔|나옴)"
     r"|어디\s*(더\s*)?(갈까|가지)|더\s*갈\s*(데|곳)"
 )
 KEEP = re.compile(r"원래\s*(대로|거|일정)|그대로\s*(갈|할|두|가)|안\s*바꿀|바꾸지\s*(마|말)|취소|안\s*할래|그냥\s*갈래")
-YES = re.compile(r"그걸로|그거로|그거\s*(할|좋|로)|좋아|좋다|좋네|오케이|ㅇㅋ|콜|그렇게\s*(해|하자|할)")
+YES = re.compile(r"그걸로|그거로|그거\s*(할|좋|로)|오케이|ㅇㅋ|그렇게\s*(해|하자|할)")
+# "좋아", "콜" 은 짧게 답할 때만 승낙. "오늘 날씨 좋다" 는 아니다
+SHORT_YES = re.compile(r"^\s*(응|어|네|넹|웅)?\s*(좋아|좋다|좋네|좋아요|콜)\s*[.!~ㅎ]*\s*$")
 ORDINALS = [
     (re.compile(r"(첫|1)\s*(번째|번|째)|첫\s*(거|번)"), 0),
     (re.compile(r"(두|둘|2)\s*(번째|번|째)|둘째"), 1),
@@ -67,7 +90,11 @@ INSTRUCTIONS = """제주 렌터카 여행 중인 사용자가 여행 도우미 P
 - keep: 바꾸지 않고 원래 일정대로 가겠다고 함 ("그냥 원래대로 갈래")
 - question: 장소에 대해 물어봄. place_id 는 어느 장소인지 ("거기"면 지금 있거나 다음 일정),
   topic 은 hours(영업시간·휴무), parking(주차), fee(입장료), other(그 밖)
-- none: 그 밖의 모든 말. 비가 그쳤다, 웨이팅, 늦어짐, 피곤함, 잡담도 none
+- delay: 일정보다 늦어짐 ("30분 늦을 것 같아", "차 막혀"). minutes 는 말한 만큼 (없으면 비움)
+- waiting: 지금 가려는 곳에 줄·웨이팅이 있음 ("웨이팅 40분이래"). minutes, place_id 는 어느 곳인지
+- tired: 피곤하거나 쉬고 싶음 ("다리 아파", "좀 쉬고 싶어")
+- closed: 가 보니 문을 닫았음 ("문 닫았어", "오늘 휴무래"). place_id 는 어느 곳인지. 영업시간을 묻는 건 question
+- none: 그 밖의 모든 말. 비가 그쳤다, 잡담도 none
 
 선택지를 보여 주지 않았으면 choose·keep 은 쓰지 않는다. 장소 id 는 아래 목록에 있는 것만 쓴다. 애매하면 none."""
 
@@ -80,6 +107,7 @@ class _Read(BaseModel):
     closer: bool = False
     place_id: str | None = None
     topic: Topic | None = None
+    minutes: int | None = None
 
 
 # ---------------------------------------------------------------- 장소 찾기
@@ -148,12 +176,24 @@ def _here(req: t.UnderstandIn) -> Place | None:
 
 # ---------------------------------------------------------------- 규칙
 
+def _event_kind(message: str) -> Kind | None:
+    """늦음·웨이팅·피곤·문 닫음. "웨이팅 있어?", "길 막혀?" 처럼 묻는 말은 아니다."""
+    if RAIN.search(message):
+        return None
+    for kind_, pat in EVENT_KINDS:
+        if pat.search(message) and not (kind_ in ("waiting", "delay") and message.rstrip().endswith("?")):
+            return kind_
+    return None
+
+
 def rule_kind(message: str) -> Kind:
     """선택지·일정 없이 새 상황만 볼 때."""
     if NOT_RAIN.search(message):
         return "free_time" if FREE_TIME.search(message) else "none"
     if RAIN.search(message):
         return "rain"
+    if event := _event_kind(message):
+        return event
     if FREE_TIME.search(message):
         return "free_time"
     return "none"
@@ -192,7 +232,7 @@ def _rule_choose(req: t.UnderstandIn) -> int | None:
     hits = [i for i, ps in enumerate(per_option) if named & {p.id for p in ps}]
     if len(hits) == 1:
         return hits[0]
-    if n == 1 and YES.search(req.message):
+    if n == 1 and (YES.search(req.message) or SHORT_YES.match(req.message)):
         return 0
     return None
 
@@ -209,6 +249,12 @@ def rule_read(req: t.UnderstandIn) -> _Read:
     elif NEGATE.search(msg) and _named(msg, [s.place for s in _today(req)]):
         # 선택지 없이 "협재 말고 다른 데"
         return _rule_revise(req)
+    if (event := _event_kind(msg)) and not NOT_RAIN.search(msg):
+        place = None
+        if event in ("waiting", "closed"):
+            named = _named(msg, list(_known(req).values()))
+            place = named[0] if named else _here(req)
+        return _Read(kind=event, minutes=_minutes(msg), place_id=place.id if place else None)
     for topic, pat in TOPICS:
         if pat.search(msg):
             named = _named(msg, list(_known(req).values()))
@@ -271,10 +317,12 @@ def _checked(read: _Read, req: t.UnderstandIn) -> _Read:
     read.avoid_place_ids = [i for i in read.avoid_place_ids if i in known]
     if read.place_id not in known:
         read.place_id = None
-    if read.kind == "question":
-        read.topic = read.topic or "other"
+    if read.kind in ("question", "waiting", "closed"):
+        read.topic = read.topic or ("other" if read.kind == "question" else None)
         if read.place_id is None and (here := _here(req)):
             read.place_id = here.id
+    if read.minutes is not None and not 0 < read.minutes <= 300:
+        read.minutes = None
     return read
 
 
@@ -299,6 +347,8 @@ def answer(place: Place | None, topic: Topic, date: dt.date) -> str:
             return f"{name} 영업시간은 확인이 안 돼요. 가기 전에 한 번 확인해 주세요."
         if hours is False:
             return f"{name} 오늘은 문을 안 열어요."
+        if hours.open == dt.time(0) and hours.close >= dt.time(23, 59):
+            return f"{name}은(는) 늘 열려 있어요."
         text = f"{name} 오늘 {hours.open:%H:%M}~{hours.close:%H:%M} 열어요."
         if hours.last_entry:
             text += f" 입장은 {hours.last_entry:%H:%M}까지예요."
@@ -306,7 +356,9 @@ def answer(place: Place | None, topic: Topic, date: dt.date) -> str:
     if topic == "parking":
         if place.parking is None:
             return f"{name} 주차 정보는 확인이 안 돼요."
-        return f"{name} 주차장 있어요." if place.parking else f"{name} 주차장은 없어요. 근처 공영주차장을 찾아봐야 해요."
+        if place.parking:
+            return f"{name} 주차장 있어요." + (f" ({place.parking_note})" if place.parking_note else "")
+        return f"{name} 주차장은 없어요. 근처 공영주차장을 찾아봐야 해요."
     if topic == "fee":
         if place.fee is None:
             return f"{name} 입장료는 확인이 안 돼요."
@@ -327,10 +379,13 @@ def understand(req: t.UnderstandIn, llm=None) -> t.UnderstandOut:
         read = rule_read(req)
 
     out = t.UnderstandOut(kind=read.kind, source=source)
-    if read.kind in ("rain", "free_time", "revise"):
-        # revise 는 지금 재계획이 비만 다루니 rain 으로 다시 짠다
-        event_type = "free_time" if read.kind == "free_time" else "rain"
-        out.event = t.TripEvent(type=event_type, at=req.at, location=req.location, message=req.message)
+    if read.kind in ("rain", "delay", "waiting", "tired", "closed", "free_time", "revise"):
+        # revise 는 rain 으로 다시 짠다 (빼 달라는 곳·원하는 종류는 wish 로, 비가 없어도 그 곳만 바꾼다)
+        event_type = "rain" if read.kind == "revise" else read.kind
+        place_id = read.place_id if read.kind in ("waiting", "closed") else None
+        out.event = t.TripEvent(type=event_type, at=req.at, location=req.location, message=req.message,
+                                minutes=read.minutes if read.kind in ("delay", "waiting") else None,
+                                place_id=place_id)
     if read.kind == "choose":
         out.option_index = read.option_index
     if read.kind == "revise":

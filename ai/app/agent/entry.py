@@ -2,7 +2,7 @@
 
 import logging
 
-from app.agent import gap, graph, search
+from app.agent import events, gap, graph, search
 from app.agent import replan as replan_
 from app.agent import understand as understand_
 from app.agent.select import default_selector
@@ -30,10 +30,12 @@ def plan_trip(req: t.TripRequest, tools: MockToolbox | None = None) -> t.PlanTri
 
 
 def replan(req: t.ReplanIn, tools: MockToolbox | None = None) -> t.ReplanOut:
-    # 지금은 비만. 웨이팅·지연·피곤 등은 아직 501
-    if req.event.type != "rain":
+    # 비는 LLM(키 있으면)이 도구를 골라 부르고, 늦음·웨이팅·피곤·문 닫음은 아직 규칙. 빈 시간은 fill-gap
+    if req.event.type == "rain":
+        return replan_.replan_rain(req, tools or default_tools(), replan_.default_replanner())
+    if req.event.type == "free_time":
         raise NotImplementedError
-    return replan_.replan_rain(req, tools or default_tools(), replan_.default_replanner())
+    return events.replan_event(req, tools or default_tools())
 
 
 def understand(req: t.UnderstandIn) -> t.UnderstandOut:

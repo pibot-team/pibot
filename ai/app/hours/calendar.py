@@ -26,6 +26,14 @@ class DayHours:
             return start >= self.open or end <= self.close
         return self.open <= start and end <= self.close
 
+    def too_late(self, arrive: dt.time) -> bool:
+        """입장·주문 마감 뒤 도착인지. 마감이 자정을 넘기면 (예: 11:00 열고 00:30 마감) 낮 도착은 괜찮다."""
+        if self.last_entry is None:
+            return False
+        if self.last_entry < self.open:
+            return self.last_entry < arrive < self.open
+        return arrive > self.last_entry
+
 
 @dataclass(frozen=True)
 class Closure:

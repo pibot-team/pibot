@@ -130,7 +130,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
         feedback: dict[dt.date, list[str]] = {}
         unplaced: set[str] = set()
         for date, chosen in state["picks"].items():
-            if ordered:
+            if ordered and not getattr(selector, "fell_back", False):
                 day, skipped = arrange_in_order(tools, date, DAY_START, chosen, req.start_point, req.mode)
                 days.append(day)
                 for p, why in skipped:
@@ -146,7 +146,11 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
                 date=date, start_at=DAY_START, start_point=req.start_point,
                 mode=req.mode, stops=stops,
             ))
-            days.append(out.day)
+            # 점심을 12시에 두려고 시각을 고정했을 뿐 예약은 아니다. 재계획 때 바꿀 수 있게 fixed 를 푼다
+            # (fixed 는 사용자가 정말 예약한 일정만. 재계획은 점심을 점심 시간 안에서만 옮긴다)
+            day = out.day.model_copy(update={"stops": [s.model_copy(update={"fixed": False}) if is_meal(s.place) else s
+                                                       for s in out.day.stops]})
+            days.append(day)
             if out.unplaced:
                 names = [p.name for p in chosen if p.id in out.unplaced]
                 feedback.setdefault(date, []).append(

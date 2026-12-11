@@ -174,6 +174,7 @@ class LLMSelector:
         self.model = model
         self.client = client
         self.ordered = ordered
+        self.fell_back = False
         # 평가에서는 실패를 규칙으로 덮지 않고 멈춘다 (크레딧 부족 등이 결과에 섞이지 않게)
         self.strict = strict
         # 평가용: 호출 수, 토큰, 규칙으로 메운 자리 수
@@ -191,6 +192,8 @@ class LLMSelector:
     def __call__(self, req: t.TripRequest, days: list[DayAsk]) -> dict[dt.date, list[Place]]:
         if not days:
             return {}
+        # LLM 이 실패해 규칙으로 고른 회차는 순서도 규칙(가까운 곳부터, 식당은 점심)으로 붙인다
+        self.fell_back = False
         try:
             res = self._client().messages.parse(
                 model=self.model, max_tokens=4000,
@@ -205,6 +208,7 @@ class LLMSelector:
             if self.strict:
                 raise
             log.warning("LLM 장소 고르기 실패, 규칙으로: %s", type(e).__name__)
+            self.fell_back = True
             picked = {}
         return {d.date: self._apply(d, picked.get(d.date.isoformat(), [])) for d in days}
 

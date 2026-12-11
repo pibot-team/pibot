@@ -115,7 +115,7 @@ class MockToolbox:
             end = _add(start, rs.stay_minutes)
             if end > DAY_END or (today and not today.contains(start, end)):
                 return None
-            if today and today.last_entry and start > today.last_entry:
+            if today and today.too_late(start):
                 return None
             if fixed:
                 nxt = fixed[0]

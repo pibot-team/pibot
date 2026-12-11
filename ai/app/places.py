@@ -8,19 +8,55 @@ from app.sample import load_places
 from app.schemas.itinerary import Place
 
 COLUMNS = ["id", "name", "lat", "lng", "category", "indoor", "hours", "closed_weekdays",
-           "other_closures", "notices", "parking", "typical_stay_minutes", "fee", "visitjeju_tags"]
+           "other_closures", "notices", "parking", "typical_stay_minutes", "fee", "visitjeju_tags", "image_url", "parking_text"]
 QUERY = f"SELECT {', '.join(COLUMNS)} FROM places"
+
+
+def https(url: str | None) -> str | None:
+    """앱은 http 이미지를 못 띄운다. 관광공사 이미지 서버는 https 도 같은 주소로 준다."""
+    if not url:
+        return None
+    return "https://" + url[len("http://"):] if url.startswith("http://") else url
+
+
+PARKING_YES = ("주차 가능", "가능", "있음")
+
+
+def parse_parking(text: str | None) -> tuple[bool | None, str | None]:
+    """관광공사 주차 원문 -> (주차 되나, 덧붙은 안내). '불가'면 안 됨, '가능·있음'이면 됨, 나머지는 미확인."""
+    if not text or not text.strip():
+        return None, None
+    text = " ".join(text.split())
+    if "불가" in text:
+        return False, None
+    for word in PARKING_YES:
+        if text.startswith(word):
+            note = text[len(word):].strip()
+            if note.startswith("(") and note.endswith(")") and note.count("(") == 1:
+                note = note[1:-1].strip()
+            return True, note or None
+    if "있음" in text:
+        return True, None
+    return None, None
+
+
+def split_tags(tags) -> list[str]:
+    # 비짓제주 태그 일부는 전각 쉼표(，)로 한 덩어리에 붙어 있다
+    return [x.strip() for tag in tags for x in tag.split("，") if x.strip()]
 
 
 def _row(r: tuple) -> Place:
     (pid, name, lat, lng, category, indoor, hours, weekly, other, notices,
-     parking, stay, fee, tags) = r
+     parking, stay, fee, tags, image_url, parking_text) = r
+    parsed, note = parse_parking(parking_text)
     return Place(
         id=pid, name=name, lat=lat, lng=lng, category=category, indoor=indoor,
         hours=Hours.model_validate(hours) if hours else None,
         closed_weekdays=list(weekly) if weekly is not None else None,
         other_closures=list(other), notices=[Notice.model_validate(n) for n in notices],
-        parking=parking, typical_stay_minutes=stay, fee=fee, tags=list(tags), source="tourapi",
+        parking=parking if parking is not None else parsed, parking_note=note,
+        typical_stay_minutes=stay, fee=fee, tags=split_tags(tags), source="tourapi",
+        image_url=https(image_url),
     )
 
 

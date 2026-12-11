@@ -7,6 +7,8 @@
 같은 장소는 이름이 같거나 한쪽이 다른 쪽에 들어가고, 거리 150m 이내, 종류가 맞을 때로 본다.
 합친 장소는 TourAPI 의 영업시간·주차 등에 비짓제주 소개글·태그를 붙인다.
 이미 있는 장소는 덮어쓴다. id 는 DB 가 붙이고, 파싱해 둔 영업시간 칸은 건드리지 않는다.
+영업시간·휴무 원문이 바뀐 곳은 parsed_by 를 비워서 parse_places.py 가 다시 파싱하게 한다.
+여러 번 돌려도 결과가 같다.
 """
 
 import argparse
@@ -41,11 +43,18 @@ VJ_COLUMNS = [
 ]
 
 
+REPARSE = """
+    parsed_by = CASE WHEN places.hours_text IS DISTINCT FROM EXCLUDED.hours_text
+                       OR places.rest_text IS DISTINCT FROM EXCLUDED.rest_text
+                     THEN NULL ELSE places.parsed_by END,"""
+
+
 def upsert_sql(columns: list[str], key: str) -> str:
+    reparse = REPARSE if "hours_text" in columns else ""
     return f"""
 INSERT INTO places ({", ".join(columns)})
 VALUES ({", ".join(f"%({c})s" for c in columns)})
-ON CONFLICT ({key}) DO UPDATE SET
+ON CONFLICT ({key}) DO UPDATE SET{reparse}
     {", ".join(f"{c} = EXCLUDED.{c}" for c in columns if c != key)},
     updated_at = now()
 """

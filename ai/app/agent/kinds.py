@@ -19,7 +19,9 @@ def is_cafe(p: Place) -> bool:
     if tags & FOOD_TAGS:
         return False
     name = p.name.lower()
-    return bool(tags & CAFE_TAGS) or any(w in name for w in CAFE_NAME)
+    # '서귀포카페', '오션뷰카페' 처럼 앞에 말이 붙은 태그도 카페
+    return (bool(tags & CAFE_TAGS) or any(tag.endswith("카페") for tag in tags)
+            or any(w in name for w in CAFE_NAME))
 
 
 def is_meal(p: Place) -> bool:

@@ -688,6 +688,17 @@
             ],
             "title": "Parking"
           },
+          "parking_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parking Note"
+          },
           "typical_stay_minutes": {
             "anyOf": [
               {
@@ -727,6 +738,17 @@
               }
             ],
             "title": "Source"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
           }
         },
         "type": "object",
@@ -827,6 +849,17 @@
             ],
             "title": "Parking"
           },
+          "parking_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parking Note"
+          },
           "typical_stay_minutes": {
             "anyOf": [
               {
@@ -866,6 +899,17 @@
               }
             ],
             "title": "Source"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
           },
           "overview": {
             "anyOf": [

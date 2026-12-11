@@ -56,11 +56,36 @@ def test_free_time(message):
 
 
 @pytest.mark.parametrize("message", [
-    "비행기 몇 시였지", "비자림 가는 길 막혀?", "여기 너무 비싸", "비 그쳤다", "비 안 와",
-    "웨이팅 1시간이래", "피곤해", "고마워",
+    "비행기 몇 시였지", "비자림 가는 길 막혀?", "여기 너무 비싸", "비 그쳤다", "비 안 와", "웨이팅 있어?", "고마워",
 ])
 def test_none(message):
     assert rule_kind(message) == "none"
+
+
+@pytest.mark.parametrize("message, kind, minutes", [
+    ("30분 늦을 것 같아", "delay", 30), ("차 막혀서 늦어", "delay", None), ("늦잠 잤어", "delay", None),
+    ("한 시간 반 늦어질 듯", "delay", 90), ("1시간 10분 늦었어", "delay", 70),
+    ("웨이팅 40분이래", "waiting", 40), ("줄이 엄청 길어", "waiting", None), ("대기 1시간이래", "waiting", 60),
+    ("피곤해", "tired", None), ("다리 아파 좀 쉬고 싶어", "tired", None), ("너무 지쳤다", "tired", None),
+    ("문 닫았어", "closed", None), ("오늘 휴무래", "closed", None), ("영업 안 하네", "closed", None),
+])
+def test_trip_events(message, kind, minutes):
+    assert rule_kind(message) == kind
+    out = ask(message)
+    assert out.kind == kind and out.event.type == kind and out.event.minutes == minutes
+
+
+def test_closing_question_is_not_closed(trip):
+    assert ask("여기 몇 시에 문 닫아?", trip).kind == "question"
+
+
+def test_waiting_and_closed_point_at_place(trip):
+    here = trip.days[0].stops[1]  # 11:30 이면 다음 일정
+    out = ask("웨이팅 40분이래", trip)
+    assert out.event.place_id == here.place.id and out.event.minutes == 40
+    named = trip.days[0].stops[-1].place
+    out = ask(f"{named.name} 문 닫았대", trip)
+    assert out.kind == "closed" and out.event.place_id == named.id
 
 
 def test_rain_event_goes_to_replan_as_is():
@@ -204,3 +229,23 @@ def test_llm_question_answer_comes_from_data(trip):
 def test_llm_failure_falls_back_to_rule():
     out = ask("비 와", llm=LLMUnderstander(client=_Client(error=RuntimeError("no credit"))))
     assert out.kind == "rain" and out.source == "rule"
+
+
+def test_answers_always_open_and_parking_note():
+    from app.hours.model import Hours, HoursRule
+
+    day = dt.date(2026, 11, 3)
+    beach = Place(id="b", name="사계해변", lat=33.2, lng=126.3,
+                  hours=Hours(status="known", rules=[HoursRule(open=dt.time(0), close=dt.time(23, 59))]))
+    assert answer(beach, "hours", day) == "사계해변은(는) 늘 열려 있어요."
+    cafe = Place(id="c", name="카페", lat=33.2, lng=126.3, parking=True, parking_note="무료")
+    assert answer(cafe, "parking", day) == "카페 주차장 있어요. (무료)"
+
+
+def test_short_yes_only_when_short():
+    from app.agent.understand import SHORT_YES, YES
+
+    for yes in ["좋아", "응 좋아", "좋아요!", "콜"]:
+        assert SHORT_YES.match(yes), yes
+    for no in ["오늘 날씨 좋다", "여기 경치 좋네", "콜라 마시고 싶다"]:
+        assert not SHORT_YES.match(no) and not YES.search(no), no

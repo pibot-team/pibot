@@ -79,7 +79,7 @@ def check_day(day: Day, rainy_hours: set[int] | None = None,
                         f"밖에 방문"
                     ),
                 ))
-            elif today.last_entry and stop.start > today.last_entry:
+            elif today.too_late(stop.start):
                 violations.append(Violation(
                     type="last_entry", date=day.date, stop_id=stop.id,
                     message=f"{place.name} 입장·주문 마감({today.last_entry:%H:%M}) 뒤에 도착",

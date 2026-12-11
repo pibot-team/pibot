@@ -49,9 +49,16 @@ def test_replan_rain():
     assert res.json() == {"options": []}
 
 
-def test_replan_other_events_not_ready_yet():
+def test_replan_waiting_gives_options():
     req = {"trip": TRIP, "event": {"type": "waiting", "at": "2026-11-03T14:00:00",
                                    "location": {"lat": 33.4, "lng": 126.3}, "minutes": 40}}
+    res = client.post("/agent/replan", json=req)
+    assert res.status_code == 200 and "options" in res.json()
+
+
+def test_replan_free_time_is_fill_gap():
+    req = {"trip": TRIP, "event": {"type": "free_time", "at": "2026-11-03T14:00:00",
+                                   "location": {"lat": 33.4, "lng": 126.3}}}
     assert client.post("/agent/replan", json=req).status_code == 501
 
 

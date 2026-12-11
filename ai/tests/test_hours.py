@@ -116,3 +116,14 @@ def test_llm_made_up_time_becomes_unknown():
 ])
 def test_holidays(text, expected):
     assert sorted(rules.holidays(text)) == expected
+
+
+def test_last_entry_after_midnight():
+    from app.hours.calendar import DayHours
+
+    late = DayHours(t("11:00"), t("01:00"), t("00:30"))
+    assert not late.too_late(t("12:00"))
+    assert not late.too_late(t("23:50"))
+    assert late.too_late(t("00:45"))
+    assert DayHours(t("09:00"), t("18:00"), t("17:30")).too_late(t("17:40"))
+    assert not DayHours(t("09:00"), t("18:00")).too_late(t("17:40"))

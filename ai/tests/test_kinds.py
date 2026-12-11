@@ -54,3 +54,8 @@ def test_chuja_is_out():
     chuja = Place(id="c", name="추자도 카페", lat=33.935, lng=126.32, category="음식점", tags=["카페"])
     assert on_chuja(chuja)
     assert not on_chuja(place("성산 카페", tags=["카페"]))
+
+
+def test_cafe_by_tag_ending_in_cafe():
+    assert is_cafe(place("바이아", tags=["세화카페", "제주오션뷰카페"]))
+    assert not is_cafe(place("두도", tags=["서귀포카페", "레스토랑"]))
