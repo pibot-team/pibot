@@ -16,7 +16,7 @@ WEST = t.LatLng(lat=33.39, lng=126.24)
 @pytest.fixture(scope="module")
 def trip():
     # 서쪽 하루: 아르떼(10시, 지남) → 갈치조림(12시, 예약) → 협재(실외) → 한림공원 → 새별오름(실외)
-    req = t.TripRequest(region="jeju", start_date="2026-11-03", end_date="2026-11-03")
+    req = t.TripRequest(region="jeju", start_date="2026-11-03", end_date="2026-11-03", pace="relaxed")
     return reserve_lunch(graph.run_planning(req, MockToolbox()).trip)
 
 

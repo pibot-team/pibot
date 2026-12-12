@@ -40,6 +40,16 @@ class DayAsk:
     rainy_hours: set[int] = field(default_factory=set)
     # 다시 고를 때: 검사에서 나온 문제
     feedback: list[str] = field(default_factory=list)
+    # 저녁 식당 (저녁에 여는 곳만). need_meal 은 점심
+    need_dinner: bool = False
+    dinners: list[Place] = field(default_factory=list)
+    # 이날 일정 시간 (첫날·마지막 날은 비행기 시간대로 짧아짐)
+    start: dt.time | None = None
+    end: dt.time | None = None
+
+    @property
+    def n_meals(self) -> int:
+        return int(self.need_meal) + int(self.need_dinner)
 
 
 class Selector(Protocol):
@@ -67,6 +77,16 @@ def _fill(chosen: list[Place], pool: list[Place], need: int, cafes: int = 0) -> 
     return out
 
 
+def _meals(d: DayAsk, kept: list[Place], picked: list[Place] = ()) -> list[Place]:
+    """유지한 식당 + 고른 식당, 모자라면 점심 후보·저녁 후보 순서로. 점심 다음 저녁 순."""
+    out = list({p.id: p for p in reversed([*kept, *picked])}.values())[::-1][:d.n_meals]
+    if d.need_meal and len(out) < d.n_meals and not kept:
+        out += [p for p in d.meals if p not in out][:1]
+    if d.need_dinner and len(out) < d.n_meals:
+        out += [p for p in d.dinners if p not in out][:d.n_meals - len(out)]
+    return out
+
+
 def rule_select(req: t.TripRequest, days: list[DayAsk]) -> dict[dt.date, list[Place]]:
     """후보 순서(태그 점수)대로 채운다. 원래 graph 의 select 와 같다."""
     out = {}
@@ -74,8 +94,7 @@ def rule_select(req: t.TripRequest, days: list[DayAsk]) -> dict[dt.date, list[Pl
         kept_sights = [p for p in d.keep if not is_meal(p)]
         kept_meals = [p for p in d.keep if is_meal(p)]
         sights = kept_sights + _fill([], d.sights, d.need_sights - len(kept_sights), _cafes(kept_sights))
-        meals = kept_meals or (d.meals[:1] if d.need_meal else [])
-        out[d.date] = sights + meals
+        out[d.date] = sights + _meals(d, kept_meals)
     return out
 
 
@@ -93,7 +112,7 @@ class _Picks(BaseModel):
 INSTRUCTIONS = """제주 렌터카 여행 일정에 넣을 장소를 고른다.
 
 - 날짜마다 주어진 후보 목록 안에서만 id 를 고른다. 목록에 없는 id 는 쓰지 않는다
-- 관광지는 날짜마다 정해진 개수만큼, 식당은 1곳 고른다
+- 관광지는 날짜마다 정해진 개수만큼, 식당은 점심·저녁 정해진 곳만큼 고른다 (점심은 식당 후보, 저녁은 저녁 식당 후보에서)
 - 여행자의 취향에 맞는 곳을 우선한다. 한 날에 비슷한 곳만 몰리지 않게 섞는다
 - 비 예보 시간이 있으면 실외(outdoor) 장소는 피하고 실내(indoor)를 고른다
 - 영업시간 미확인(hours=?) 장소는 다른 좋은 후보가 있으면 피한다
@@ -106,7 +125,8 @@ INSTRUCTIONS = """제주 렌터카 여행 일정에 넣을 장소를 고른다.
 ORDER_INSTRUCTIONS = """
 방문 순서
 - place_ids 는 그날 방문하는 순서대로 쓴다. '유지' 장소와 식당도 그 순서 안에 넣는다
-- 사람이 실제로 다니는 흐름으로: 식당은 점심(11:30~13:30)에 도착하도록 앞에 1~2곳, 카페는 식사 뒤나 관광지 사이
+- 사람이 실제로 다니는 흐름으로: 점심 식당은 점심(11:30~13:30), 저녁 식당은 저녁(17:30~19:30)에 도착하도록 둔다. 카페는 식사 뒤나 관광지 사이
+- 일정 시간이 적혀 있으면 그 안에 끝나게 한다 (첫날 도착·마지막 날 출발)
 - 같은 종류(카페-카페, 해변-해변)가 연달아 오지 않게 한다
 - 위치가 가까운 곳끼리 묶어서, 같은 길을 왔다 갔다 하지 않게 한다
 - 노을·바다 전망 명소는 늦은 오후, 비 예보 시간에는 실내가 오게 한다
@@ -145,8 +165,11 @@ def prompt(req: t.TripRequest, days: list[DayAsk], ordered: bool = False) -> str
         everyone = d.keep + d.sights + d.meals
         center = ((sum(p.lat for p in everyone) / len(everyone), sum(p.lng for p in everyone) / len(everyone))
                   if ordered and everyone else None)
+        meals = "·".join(m for m, need in (("점심", d.need_meal), ("저녁", d.need_dinner)) if need)
         lines += ["", f"## {d.date.isoformat()}({WEEKDAYS[d.date.weekday()]}) {AREA[d.area]}",
-                  f"관광지 {d.need_sights}곳" + (", 식당 1곳" if d.need_meal else "")]
+                  f"관광지 {d.need_sights}곳" + (f", 식당 {d.n_meals}곳({meals})" if meals else "")]
+        if d.start and d.end:
+            lines.append(f"일정 시간: {d.start:%H:%M}~{d.end:%H:%M}")
         if d.rainy_hours:
             lines.append(f"비 예보: {min(d.rainy_hours)}시~{max(d.rainy_hours) + 1}시")
         if d.keep:
@@ -160,6 +183,9 @@ def prompt(req: t.TripRequest, days: list[DayAsk], ordered: bool = False) -> str
         if d.need_meal:
             lines.append("식당 후보:")
             lines += [_line(p, center) for p in d.meals]
+        if d.need_dinner:
+            lines.append("저녁 식당 후보:")
+            lines += [_line(p, center) for p in d.dinners]
     return "\n".join(lines)
 
 
@@ -215,19 +241,18 @@ class LLMSelector:
     def _apply(self, d: DayAsk, ids: list[str]) -> list[Place]:
         """후보에 있는 id 만, 개수에 맞게. 모자라면 규칙 순서로 채운다."""
         sight_by = {p.id: p for p in d.sights}
-        meal_by = {p.id: p for p in d.meals}
+        meal_by = {p.id: p for p in [*d.meals, *d.dinners]}
         kept_sights = [p for p in d.keep if not is_meal(p)]
         kept_meals = [p for p in d.keep if is_meal(p)]
         need = max(0, d.need_sights - len(kept_sights))
         cafes = _cafes(kept_sights)
         sights = _fill([], [sight_by[i] for i in dict.fromkeys(ids) if i in sight_by], need, cafes)
-        meals = kept_meals or [meal_by[i] for i in ids if i in meal_by][:1]
+        picked = [meal_by[i] for i in dict.fromkeys(ids) if i in meal_by]
         before = len(sights)
         sights = _fill(sights, d.sights, need, cafes)
         self.filled += len(sights) - before
-        if d.need_meal and not meals and d.meals:
-            meals = d.meals[:1]
-            self.filled += 1
+        meals = _meals(d, kept_meals, picked)
+        self.filled += max(0, len(meals) - min(d.n_meals, len({p.id for p in [*kept_meals, *picked]})))
         chosen = kept_sights + sights + meals
         if not self.ordered:
             return chosen

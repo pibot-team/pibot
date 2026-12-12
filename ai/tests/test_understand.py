@@ -18,7 +18,7 @@ GALLERY = Place(id="t-gallery", name="한림 실내 전시관", lat=33.40, lng=1
 @pytest.fixture(scope="module")
 def trip():
     # 서쪽 하루: 아르떼(10시) → 갈치조림(12시, 예약) → 협재(실외) → 한림공원 → 새별오름(실외)
-    req = t.TripRequest(region="jeju", start_date="2026-11-03", end_date="2026-11-03")
+    req = t.TripRequest(region="jeju", start_date="2026-11-03", end_date="2026-11-03", pace="relaxed")
     return graph.run_planning(req, MockToolbox()).trip
 
 

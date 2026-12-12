@@ -12,14 +12,13 @@ from app.agent.rain import RAIN_ORDER
 from app.agent.search import search_places
 from app.agent.select import DayAsk, Selector, rule_select
 from app.agent.validator import check_trip
+from app.agent.window import DINNER_AT, LUNCH_AT, day_window
+from app.hours.calendar import hours_on
 from app.schemas import tools as t
-from app.schemas.itinerary import Place, Trip, Violation
+from app.schemas.itinerary import Day, Place, Trip, Violation
 from app.tools.mock import MockToolbox, stay_minutes
 
 MAX_REPLAN = 3
-DAY_START = dt.time(9, 30)
-LUNCH_AT = dt.time(12, 0)
-SIGHTS_PER_DAY = {"relaxed": 3, "normal": 4, "packed": 5}
 AREA_ORDER = ["west", "east", "south", "city"]
 # LLM 에게 보여 줄 후보 수 (날짜마다)
 SIGHT_CANDIDATES = 20
@@ -42,9 +41,21 @@ def _dates(req: t.TripRequest) -> list[dt.date]:
     return [req.start_date + dt.timedelta(days=i) for i in range(days)]
 
 
+def _open_for_dinner(place: Place, date: dt.date) -> bool:
+    """저녁(18~19시)에 여는 곳. 영업시간을 모르면 넣어 두고 배치에서 거른다."""
+    today = hours_on(place.hours, date)
+    return today is None or (today is not False and today.contains(DINNER_AT, dt.time(19, 0)))
+
+
 def _center(places: list[Place]) -> t.LatLng:
     return t.LatLng(lat=sum(p.lat for p in places) / len(places),
                     lng=sum(p.lng for p in places) / len(places))
+
+
+def _cut_day(day: Day, stops: list, win) -> Day:
+    """끝 시각을 넘는 일정을 뒤에서 잘라 낸 하루. 시각 순이라 잘리는 건 늘 끝쪽이고, 이동도 그만큼만 남긴다."""
+    legs = day.legs[: max(0, len(stops) - 1)]
+    return day.model_copy(update={"stops": stops, "legs": legs, "start_at": win.start, "end_at": win.end})
 
 
 class PlanState(TypedDict):
@@ -59,6 +70,8 @@ class PlanState(TypedDict):
     feedback: dict[dt.date, list[str]]
     # 순서 모드에서 순서대로 넣다가 못 넣은 장소. 있으면 빼고 다시 고른다
     unplaced: set[str]
+    # 규칙 배치(가까운 곳부터)에서 시간이 안 맞아 빠진 장소. 다시 고를 때 제외하고 다른 곳으로 채운다
+    dropped: set[str]
 
 
 def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
@@ -91,25 +104,31 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
         req, excluded = state["req"], state["excluded"]
         picks = dict(state["picks"])
         used = {p.id for ps in picks.values() for p in ps}
-        n = SIGHTS_PER_DAY[req.pace]
 
         asks = []
         for i, date in enumerate(_dates(req)):
             area = AREA_ORDER[i % len(AREA_ORDER)]
+            win = day_window(req, date)
+            n = win.sights
             keep = [p for p in picks.get(date, []) if p.id not in excluded]
             n_sights = sum(not is_meal(p) for p in keep)
-            has_meal = any(is_meal(p) for p in keep)
-            if n_sights >= n and has_meal:
-                picks[date] = keep
+            n_meals = sum(is_meal(p) for p in keep)
+            if win.empty or (n_sights >= n and n_meals >= win.lunch + win.dinner):
+                picks[date] = keep if not win.empty else []
                 continue
             pool = candidates(req, area, used, excluded, meal=False, free_only=state["free_only"])
             rainy = tools.rainy_hours(_center(pool[:SIGHT_CANDIDATES]), date) if pool else set()
             sights = _few_cafes(candidates(req, area, used, excluded, meal=False,
                                            free_only=state["free_only"], rainy=bool(rainy)))[:SIGHT_CANDIDATES]
-            meals = candidates(req, area, used, excluded, meal=True)[:MEAL_CANDIDATES]
-            asks.append(DayAsk(date=date, area=area, need_sights=n, need_meal=True, keep=keep,
-                               sights=sights, meals=meals, rainy_hours=rainy,
-                               feedback=state["feedback"].get(date, [])))
+            all_meals = candidates(req, area, used, excluded, meal=True)
+            meals = all_meals[:MEAL_CANDIDATES]
+            # 점심 후보와 겹쳐도 된다. 같은 곳을 두 끼 넣지 않는 건 고를 때 막는다
+            dinners = [p for p in all_meals if _open_for_dinner(p, date)][:MEAL_CANDIDATES]
+            asks.append(DayAsk(date=date, area=area, need_sights=n, need_meal=win.lunch, keep=keep,
+                               sights=sights, meals=meals if win.lunch else [], rainy_hours=rainy,
+                               feedback=state["feedback"].get(date, []),
+                               need_dinner=win.dinner, dinners=dinners if win.dinner else [],
+                               start=win.start, end=win.end))
 
         chosen = selector(req, asks)
         for ask in asks:
@@ -129,35 +148,54 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
         days = []
         feedback: dict[dt.date, list[str]] = {}
         unplaced: set[str] = set()
-        for date, chosen in state["picks"].items():
+        dropped: set[str] = set()
+        for date in _dates(req):
+            chosen = state["picks"].get(date, [])
+            win = day_window(req, date)
+            if win.empty or not chosen:
+                days.append(Day(date=date, stops=[], start_at=win.start, end_at=win.end))
+                continue
             if ordered and not getattr(selector, "fell_back", False):
-                day, skipped = arrange_in_order(tools, date, DAY_START, chosen, req.start_point, req.mode)
-                days.append(day)
+                day, skipped = arrange_in_order(tools, date, win.start, chosen, req.start_point, req.mode,
+                                                lunch=win.lunch, dinner=win.dinner, end_at=win.end)
+                days.append(day.model_copy(update={"start_at": win.start, "end_at": win.end}))
                 for p, why in skipped:
                     feedback.setdefault(date, []).append(f"이 순서로는 {p.name} 못 넣음: {why}")
                     unplaced.add(p.id)
                 continue
+            # 식당은 고른 순서대로 점심, 저녁
+            roles = dict(zip([p.id for p in chosen if is_meal(p)],
+                             ["lunch"] * win.lunch + ["dinner"] * win.dinner))
+            at = {"lunch": LUNCH_AT, "dinner": DINNER_AT}
             stops = [
-                t.RouteStop(place=p, stay_minutes=stay_minutes(p),
-                            fixed_start=LUNCH_AT if is_meal(p) else None)
-                for p in chosen
+                t.RouteStop(place=p, stay_minutes=stay_minutes(p), fixed_start=at.get(roles.get(p.id)))
+                for p in chosen if not is_meal(p) or p.id in roles
             ]
             out = tools.optimize_route(t.OptimizeRouteIn(
-                date=date, start_at=DAY_START, start_point=req.start_point,
+                date=date, start_at=win.start, start_point=req.start_point,
                 mode=req.mode, stops=stops,
             ))
-            # 점심을 12시에 두려고 시각을 고정했을 뿐 예약은 아니다. 재계획 때 바꿀 수 있게 fixed 를 푼다
-            # (fixed 는 사용자가 정말 예약한 일정만. 재계획은 점심을 점심 시간 안에서만 옮긴다)
-            day = out.day.model_copy(update={"stops": [s.model_copy(update={"fixed": False}) if is_meal(s.place) else s
-                                                       for s in out.day.stops]})
-            days.append(day)
-            if out.unplaced:
-                names = [p.name for p in chosen if p.id in out.unplaced]
+            # 식사를 12시·18시에 두려고 시각을 고정했을 뿐 예약은 아니다. 재계획 때 바꿀 수 있게 fixed 를 푼다
+            # (fixed 는 사용자가 정말 예약한 일정만. 재계획은 식사를 그 시간대 안에서만 옮긴다)
+            # 백엔드 optimize-route 는 끝 시각을 안 받아서, 이날 일정 시간을 넘는 곳은 여기서 뺀다
+            kept, cut = [], list(out.unplaced)
+            for s in out.day.stops:
+                if s.end > win.end or any(k.meal == "dinner" for k in kept):
+                    cut.append(s.id)
+                elif s.id in roles:
+                    kept.append(s.model_copy(update={"fixed": False, "meal": roles[s.id]}))
+                else:
+                    kept.append(s)
+            days.append(_cut_day(out.day, kept, win))
+            # 다시 고를 때 다른 곳으로 (같은 곳을 또 고르면 또 안 들어간다)
+            dropped |= set(cut)
+            if cut:
+                names = [p.name for p in chosen if p.id in cut]
                 feedback.setdefault(date, []).append(
                     f"시간·영업시간이 안 맞아 넣지 못함: {', '.join(names)}")
         trip = Trip(region=req.region, start_date=req.start_date, end_date=req.end_date,
                     mode=req.mode, budget=req.budget, days=days)
-        return {"trip": trip, "feedback": feedback, "unplaced": unplaced}
+        return {"trip": trip, "feedback": feedback, "unplaced": unplaced, "dropped": dropped}
 
     def validate(state: PlanState) -> dict:
         trip = state["trip"]
@@ -171,7 +209,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
         return {"violations": violations}
 
     def fix(state: PlanState) -> dict:
-        excluded = set(state["excluded"])
+        excluded = set(state["excluded"]) | state["dropped"]
         # 순서 때문에 못 넣은 곳은 장소 탓이 아니라서 제외하지 않고 일정에서만 뺀다 (순서 바꿔 다시 고를 수 있게)
         picks = {d: [p for p in ps if p.id not in state["unplaced"]] for d, ps in state["picks"].items()}
         free_only = state["free_only"]
@@ -202,7 +240,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
 
     def route(state: PlanState) -> str:
         errors = [v for v in state["violations"] if v.severity == "error"]
-        if (not errors and not state["unplaced"]) or state["attempts"] >= max_replan:
+        if (not errors and not state["unplaced"] and not state["dropped"]) or state["attempts"] >= max_replan:
             return END
         return "fix"
 
@@ -224,7 +262,7 @@ def run_planning(req: t.TripRequest, tools: MockToolbox, selector: Selector = ru
     graph = build_planning_graph(tools, selector, max_replan, rounds)
     state = graph.invoke({
         "req": req, "picks": {}, "excluded": set(), "trip": None,
-        "violations": [], "attempts": 0, "free_only": False, "feedback": {}, "unplaced": set(),
+        "violations": [], "attempts": 0, "free_only": False, "feedback": {}, "unplaced": set(), "dropped": set(),
     })
     return t.PlanTripOut(trip=state["trip"], violations=state["violations"])
 
