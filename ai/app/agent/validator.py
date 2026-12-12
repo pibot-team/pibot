@@ -13,6 +13,7 @@ from app.schemas.itinerary import Day, TravelMode, Trip, Violation
 
 MARKET_CATEGORY = "시장"
 LUNCH_FROM, LUNCH_TO = time(11, 0), time(14, 30)
+DINNER_FROM, DINNER_TO = time(17, 0), time(20, 30)
 # 조기 마감 안내가 있는 곳은 닫기 이 시간 안쪽 방문이면 경고
 EARLY_CLOSE_MARGIN = 120
 
@@ -27,11 +28,25 @@ def _needs_lunch(day: Day) -> bool:
     return day.stops[0].start <= time(12, 0) and day.stops[-1].end >= time(14, 0)
 
 
-def _has_lunch(day: Day) -> bool:
+def _has_meal(day: Day, start: time, end: time) -> bool:
     return any(
-        (is_meal(s.place) or s.place.category == MARKET_CATEGORY) and LUNCH_FROM <= s.start <= LUNCH_TO
+        (is_meal(s.place) or s.place.category == MARKET_CATEGORY) and start <= s.start <= end
         for s in day.stops
     )
+
+
+def _has_lunch(day: Day) -> bool:
+    return _has_meal(day, LUNCH_FROM, LUNCH_TO)
+
+
+def _needs_dinner(day: Day) -> bool:
+    """일정 시간을 아는 날(일정 짜기가 만든 날)은 저녁 시간이 들어가면 저녁이 있어야 한다.
+    모르면 일정이 저녁 시간을 걸쳐 있을 때만."""
+    if not day.stops:
+        return False
+    if day.start_at and day.end_at:
+        return day.start_at <= time(18, 30) and day.end_at >= time(19, 30)
+    return day.stops[0].start <= time(18, 0) and day.stops[-1].end >= time(19, 30)
 
 
 def check_day(day: Day, rainy_hours: set[int] | None = None,
@@ -40,6 +55,13 @@ def check_day(day: Day, rainy_hours: set[int] | None = None,
 
     for i, stop in enumerate(day.stops):
         place = stop.place
+
+        if (day.start_at and stop.start < day.start_at) or (day.end_at and stop.end > day.end_at):
+            window = f"{(day.start_at or time(0)):%H:%M}~{(day.end_at or time(23, 59)):%H:%M}"
+            violations.append(Violation(
+                type="outside_day", date=day.date, stop_id=stop.id,
+                message=f"{place.name}이(가) 이날 일정 시간({window}) 밖",
+            ))
 
         if stop.end <= stop.start:
             violations.append(Violation(
@@ -132,6 +154,11 @@ def check_day(day: Day, rainy_hours: set[int] | None = None,
         violations.append(Violation(
             type="missing_meal", severity="warning", date=day.date,
             message="점심 시간(11:00~14:30)에 식사 일정이 없음",
+        ))
+    if _needs_dinner(day) and not _has_meal(day, DINNER_FROM, DINNER_TO):
+        violations.append(Violation(
+            type="missing_meal", severity="warning", date=day.date,
+            message="저녁 시간(17:00~20:30)에 식사 일정이 없음",
         ))
 
     return violations

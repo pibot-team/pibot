@@ -219,6 +219,30 @@
             },
             "type": "array",
             "title": "Legs"
+          },
+          "start_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start At"
+          },
+          "end_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End At"
           }
         },
         "type": "object",
@@ -1024,6 +1048,21 @@
             "type": "integer",
             "title": "Cost",
             "default": 0
+          },
+          "meal": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "lunch",
+                  "dinner"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meal"
           }
         },
         "type": "object",

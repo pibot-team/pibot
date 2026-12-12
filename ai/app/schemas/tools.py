@@ -148,6 +148,10 @@ class ValidateTripOut(BaseModel):
 # ---------------------------------------------------------------- 진입점 (백엔드 -> 에이전트)
 
 
+# 오전 / 점심쯤 / 오후 / 저녁
+DayPart = Literal["morning", "noon", "afternoon", "evening"]
+
+
 class TripRequest(BaseModel):
     region: str
     start_date: dt.date
@@ -158,6 +162,9 @@ class TripRequest(BaseModel):
     preferences: list[str] = Field(default_factory=list)
     pace: Literal["relaxed", "normal", "packed"] = "normal"
     start_point: LatLng | None = None
+    # 비행기 시간대. 첫날 제주 도착, 마지막 날 제주 출발. 비우면 첫날 아침부터 마지막 날 저녁까지 짠다
+    arrive_part: DayPart | None = None
+    depart_part: DayPart | None = None
 
 
 class PlanTripOut(BaseModel):

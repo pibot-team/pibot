@@ -49,6 +49,8 @@ class Stop(BaseModel):
     # 예약한 식당·숙소처럼 재계획 때 건드리지 않는 일정
     fixed: bool = False
     cost: int = 0
+    # 식당이면 점심인지 저녁인지. 재계획 때 이 시간대 안에서만 옮긴다
+    meal: Literal["lunch", "dinner"] | None = None
 
 
 class Leg(BaseModel):
@@ -62,6 +64,9 @@ class Day(BaseModel):
     date: dt.date
     stops: list[Stop]
     legs: list[Leg] = Field(default_factory=list)
+    # 이날 일정을 짤 수 있는 시간 (첫날·마지막 날은 비행기 시간대로 정함). None 이면 제한 없음
+    start_at: dt.time | None = None
+    end_at: dt.time | None = None
 
 
 class Trip(BaseModel):
@@ -87,6 +92,8 @@ ViolationType = Literal[
     "last_entry",
     # 원문 안내 (날씨, 조기 마감)와 일정이 겹침
     "notice",
+    # 비행기 시간대로 정한 이날 일정 시간 밖
+    "outside_day",
 ]
 
 
