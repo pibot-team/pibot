@@ -117,8 +117,8 @@ def test_trip_follows_llm_order():
 
     out = run_planning(req(), MockToolbox(), LLMSelector(client=FakeClient([pick])), max_replan=0)
     placed = [s.place.id for s in out.trip.days[0].stops]
-    # 넣은 장소들은 LLM 이 쓴 순서 그대로
-    assert placed == [i for i in seen["order"] if i in placed]
+    # 넣은 장소들은 LLM 이 쓴 순서 그대로 (개수가 모자라 규칙으로 채운 곳은 뒤에)
+    assert [i for i in placed if i in seen["order"]] == [i for i in seen["order"] if i in placed]
     assert len(placed) >= 3
 
 

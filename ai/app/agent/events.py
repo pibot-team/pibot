@@ -163,7 +163,7 @@ def closed(sit: Situation, tools: MockToolbox, at: int, place_id: str | None) ->
     picked, first = _swap(bench, stop, lambda c: f"근처 {name} {_ro(c['name'])} 바꾸기", kinds)
     more, _ = _swap(bench, stop, lambda c: f"근처 {name} {_ro(c['name'])} 바꾸기", kinds, skip={first})
     picked += more
-    # 점심 식당은 대신 갈 곳이 있으면 빼는 안은 안 낸다 (점심이 없어진다)
+    # 식당은 대신 갈 곳이 있으면 빼는 안은 안 낸다 (그 끼니가 없어진다)
     if not (is_meal(stop.place) and picked):
         picked += _offer(bench, f"{stop.place.name} 빼고 다음 일정으로", drop=[stop.id])
     return [(bench, picked)]

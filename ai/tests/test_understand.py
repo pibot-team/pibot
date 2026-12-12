@@ -18,7 +18,7 @@ GALLERY = Place(id="t-gallery", name="한림 실내 전시관", lat=33.40, lng=1
 @pytest.fixture(scope="module")
 def trip():
     # 서쪽 하루: 아르떼(10시) → 갈치조림(12시, 예약) → 협재(실외) → 한림공원 → 새별오름(실외)
-    req = t.TripRequest(region="jeju", start_date="2026-11-03", end_date="2026-11-03")
+    req = t.TripRequest(region="jeju", start_date="2026-11-03", end_date="2026-11-03", pace="relaxed")
     return graph.run_planning(req, MockToolbox()).trip
 
 
@@ -201,11 +201,13 @@ class _Client:
 
 
 def test_llm_sees_options_history_and_trip(trip, options):
-    client = _Client(_Read(kind="choose", option_index=1))
+    # LLM 은 1번부터 매긴 목록을 보고 번호로 답한다 (전시관 = 2번 = 코드의 1)
+    client = _Client(_Read(kind="choose", option_index=2))
     history = [t.ChatTurn(role="pibot", text="두 가지 있어요"), t.ChatTurn(role="user", text="전시관 괜찮다")]
     out = ask("아까 말한 그거로", trip, options, LLMUnderstander(client=client), history=history)
     assert out.kind == "choose" and out.option_index == 1 and out.source == "llm"
     content = client.calls[0]["messages"][0]["content"]
+    assert "2 | 다른 종류 실내로 바꾸기" in content
     assert "t-gallery 한림 실내 전시관" in content and "사용자: 전시관 괜찮다" in content and "협재해수욕장" in content
 
 

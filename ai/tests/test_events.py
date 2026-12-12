@@ -17,7 +17,7 @@ WEST = t.LatLng(lat=33.39, lng=126.24)
 
 @pytest.fixture(scope="module")
 def trip():
-    req = t.TripRequest(region="jeju", start_date="2026-11-03", end_date="2026-11-03")
+    req = t.TripRequest(region="jeju", start_date="2026-11-03", end_date="2026-11-03", pace="relaxed")
     return graph.run_planning(req, MockToolbox()).trip
 
 
