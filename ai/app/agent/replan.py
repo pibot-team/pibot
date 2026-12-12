@@ -531,7 +531,9 @@ class LLMReplanner:
         if self.client is None:
             import anthropic
 
-            self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key or None)
+            # 도구 루프 한 번 호출. 넘기면 규칙 선택지로
+            self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key or None,
+                                              timeout=30, max_retries=1)
         return self.client
 
     def __call__(self, bench: Workbench, prefs: list[str]) -> list[tuple[str, str]]:

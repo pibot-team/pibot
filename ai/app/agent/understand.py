@@ -84,7 +84,7 @@ INSTRUCTIONS = """제주 렌터카 여행 중인 사용자가 여행 도우미 P
 
 - rain: 지금 비가 오거나 곧 온다고 말함 ("비 와", "빗방울 떨어진다")
 - free_time: 다음 일정까지 시간이 남아서 갈 곳을 찾음 ("시간 남는데 뭐 하지", "일찍 끝났어")
-- choose: 보여 준 선택지 중 하나를 고름 ("첫 번째로", "미술관 좋다", "그걸로"). option_index 는 0부터
+- choose: 보여 준 선택지 중 하나를 고름 ("첫 번째로", "미술관 좋다", "그걸로"). option_index 는 목록의 번호 그대로 (첫 번째면 1)
 - revise: 보여 준 선택지나 일정이 마음에 안 들어 조건을 바꿔 다시 짜 달라고 함 ("미술관 말고 카페 같은 데", "너무 멀어")
   avoid_place_ids 에 빼 달라고 한 장소 id, want_kinds 에 원하는 종류, closer 는 더 가까운 곳을 원할 때
 - keep: 바꾸지 않고 원래 일정대로 가겠다고 함 ("그냥 원래대로 갈래")
@@ -271,8 +271,8 @@ def prompt(req: t.UnderstandIn) -> str:
         lines.append("앞선 대화:")
         lines += [f"{'사용자' if h.role == 'user' else 'Pibot'}: {h.text}" for h in req.history[-HISTORY_TURNS:]]
     if req.shown_options:
-        lines.append("보여 준 선택지 (순번 | 문구 | 새로 들어간 장소 id 이름 분류):")
-        for i, (o, ps) in enumerate(zip(req.shown_options, _option_places(req), strict=True)):
+        lines.append("보여 준 선택지 (번호 | 문구 | 새로 들어간 장소 id 이름 분류):")
+        for i, (o, ps) in enumerate(zip(req.shown_options, _option_places(req), strict=True), start=1):
             lines.append(f"{i} | {o.label} | " + ", ".join(f"{p.id} {p.name} {kind(p)}" for p in ps))
     else:
         lines.append("보여 준 선택지: 없음")
@@ -292,7 +292,9 @@ class LLMUnderstander:
         if self.client is None:
             import anthropic
 
-            self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key or None)
+            # 채팅 답이 늦으면 안 되니 짧게. 넘기면 규칙으로
+            self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key or None,
+                                              timeout=15, max_retries=1)
         return self.client
 
     def __call__(self, req: t.UnderstandIn) -> _Read:
@@ -303,7 +305,11 @@ class LLMUnderstander:
         )
         if res.parsed_output is None:
             raise ValueError("분류 결과 없음")
-        return _checked(res.parsed_output, req)
+        read = res.parsed_output
+        # 사람 말("첫 번째")과 맞추려고 목록은 1번부터 보여 준다. 코드에선 0부터
+        if read.option_index is not None:
+            read = read.model_copy(update={"option_index": read.option_index - 1})
+        return _checked(read, req)
 
 
 def _checked(read: _Read, req: t.UnderstandIn) -> _Read:

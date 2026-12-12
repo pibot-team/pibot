@@ -212,7 +212,9 @@ class LLMSelector:
         if self.client is None:
             import anthropic
 
-            self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key or None)
+            # 여러 날을 한 번에 고르느라 길다. 넘기면 규칙으로
+            self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key or None,
+                                              timeout=60, max_retries=1)
         return self.client
 
     def __call__(self, req: t.TripRequest, days: list[DayAsk]) -> dict[dt.date, list[Place]]:
