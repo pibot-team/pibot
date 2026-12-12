@@ -4,6 +4,7 @@ import datetime as dt
 
 import pytest
 
+from app.agent import entry
 from app.agent.graph import run_planning
 from app.agent.order import arrange_in_order
 from app.agent.select import LLMSelector
@@ -113,6 +114,17 @@ def test_order_turns_second_meal_into_dinner_only_after_lunch():
     assert not day.stops and "점심 시간" in skipped[0][1]
 
 
+def test_replan_keeps_dinner_in_dinner_time():
+    trip = run_planning(req(), tools()).trip
+    event = t.TripEvent(type="delay", at=dt.datetime(2026, 11, 3, 14, 0), minutes=30,
+                        location=t.LatLng(lat=33.39, lng=126.24))
+    for o in entry.replan(t.ReplanIn(trip=trip, event=event), tools()).options:
+        for s in o.trip.days[0].stops:
+            if s.meal == "dinner":
+                assert T(17) <= s.start <= T(20, 30)
+        assert o.trip.days[0].end_at == T(21)
+
+
 def test_llm_prompt_has_dinner_candidates_and_window():
     def pick(text):
         assert "일정 시간: 16:00~21:00" in text
@@ -124,3 +136,32 @@ def test_llm_prompt_has_dinner_candidates_and_window():
     assert "식당 후보:" not in client.prompts[0].splitlines()  # 오후 도착이라 점심 후보는 없음
     assert [s.meal for s in trip.days[0].stops if s.meal] == ["dinner"]
 
+
+DINNER2 = Place(id="t-dinner2", name="한림 고기국수", lat=33.405, lng=126.265, category="음식점",
+                indoor="indoor", typical_stay_minutes=60)
+
+
+def _ask(trip, **ev):
+    ev.setdefault("location", t.LatLng(lat=33.39, lng=126.24))
+    box = MockToolbox(places=(*load_places(), DINNER, DINNER2))
+    return entry.replan(t.ReplanIn(trip=trip, event=t.TripEvent(**ev)), box).options
+
+
+@pytest.mark.parametrize("kind, h", [("delay", 14), ("waiting", 13), ("tired", 14)])
+def test_replan_options_end_with_dinner(kind, h):
+    trip = run_planning(req(), tools()).trip
+    for o in _ask(trip, type=kind, at=dt.datetime(2026, 11, 3, h), minutes=30):
+        stops = o.trip.days[0].stops
+        dinner = [i for i, s in enumerate(stops) if s.meal == "dinner"]
+        assert not dinner or dinner[0] == len(stops) - 1, o.label  # 저녁 뒤엔 일정 없음
+        for s in stops:
+            if s.meal == "dinner":
+                assert s.start >= T(17, 30)
+
+
+def test_closed_dinner_on_afternoon_arrival_day_swaps_to_another_dinner():
+    trip = run_planning(req(arrive_part="afternoon"), tools()).trip
+    dinner = next(s for s in trip.days[0].stops if s.meal == "dinner")
+    opts = _ask(trip, type="closed", at=dt.datetime(2026, 11, 3, 17, 0), place_id=dinner.place.id)
+    swapped = [s for o in opts for s in o.trip.days[0].stops if s.meal == "dinner" and s.id != dinner.id]
+    assert swapped and all(s.start >= T(17, 30) for s in swapped)

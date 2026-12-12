@@ -14,8 +14,9 @@ import logging
 from dataclasses import dataclass
 
 from app.agent.kinds import is_meal, kind, on_chuja
+from app.agent.order import DINNER_FROM as DINNER_AT
 from app.agent.rain import rain_warning
-from app.agent.validator import LUNCH_FROM, LUNCH_TO, check_day
+from app.agent.validator import DINNER_FROM, DINNER_TO, LUNCH_FROM, LUNCH_TO, check_day
 from app.config import settings
 from app.hours.calendar import closure_on, hours_on
 from app.schemas import tools as t
@@ -194,20 +195,35 @@ def _estimate_minutes(km: float, mode: str) -> int:
     return round(km * ROAD_FACTOR / SPEED_KMH[mode] * 60) + PARKING_MINUTES[mode]
 
 
-def _lunch(item: Stop | Place) -> bool:
-    """점심 자리. 점심 시간에 잡혀 있던 식당, 또는 식당 자리에 새로 넣는 식당."""
+def _meal(item: Stop | Place, had_lunch: bool, day: Day | None = None,
+          roles: dict[str, str] | None = None) -> str | None:
+    """점심·저녁 자리. 일정에 적힌 식사, 없으면 잡혀 있던 시각으로.
+    새로 넣는 식당은 바꾼 일정의 식사를 물려받고, 그것도 없으면 점심이 아직 없고 점심이 들어가는 날이면 점심."""
     if not is_meal(_place(item)):
-        return False
-    return not isinstance(item, Stop) or LUNCH_FROM <= item.start <= LUNCH_TO
+        return None
+    if not isinstance(item, Stop):
+        if roles and item.id in roles:
+            return roles[item.id]
+        lunch_day = not (day and day.start_at and day.start_at > dt.time(12, 30))
+        return "lunch" if lunch_day and not had_lunch else "dinner"
+    if item.meal:
+        return item.meal
+    if LUNCH_FROM <= item.start <= LUNCH_TO:
+        return "lunch"
+    if DINNER_FROM <= item.start <= DINNER_TO:
+        return "dinner"
+    return None
 
 
-def build(sit: Situation, tools: MockToolbox, order: list[Stop | Place]) -> Day | str:
+def build(sit: Situation, tools: MockToolbox, order: list[Stop | Place],
+          roles: dict[str, str] | None = None) -> Day | str:
     """정한 순서대로 시각을 붙인다. 예약은 그 시각에, 점심은 점심 시간 안에 둔다. 안 되면 이유 문자열."""
     date = sit.day.date
     stops = list(sit.done)
     legs = list(sit.day.legs[: max(0, len(sit.done) - 1)])
     pos, now = sit.origin, sit.now
     fixed = sorted((s for s in sit.todo if s.fixed), key=lambda s: s.start)
+    day_end = min(_m(DAY_END), _m(sit.day.end_at)) if sit.day.end_at else _m(DAY_END)
 
     def travel(p: Place) -> int:
         return tools.travel_minutes(pos, p, sit.trip.mode, date, _t(now))
@@ -229,6 +245,8 @@ def build(sit: Situation, tools: MockToolbox, order: list[Stop | Place]) -> Day 
 
     for item in order:
         p = _place(item)
+        if any(s.meal == "dinner" for s in stops):
+            return f"저녁 뒤에 {p.name} 일정"
         while True:
             minutes = travel(p)
             start = now + minutes
@@ -237,10 +255,15 @@ def build(sit: Situation, tools: MockToolbox, order: list[Stop | Place]) -> Day 
                 return f"{p.name} 이날 쉼"
             if today and start < _m(today.open):
                 start = _m(today.open)
-            if _lunch(item):
+            meal = _meal(item, any(s.meal == "lunch" for s in stops), sit.day, roles)
+            if meal == "lunch":
                 if start > _m(LUNCH_TO):
                     return f"{p.name} 점심 시간({LUNCH_TO:%H:%M}까지) 지나서 도착"
                 start = max(start, _m(LUNCH_FROM))
+            elif meal == "dinner":
+                if start > _m(DINNER_TO):
+                    return f"{p.name} 저녁 시간({DINNER_TO:%H:%M}까지) 지나서 도착"
+                start = max(start, _m(DINNER_AT))
             end = start + _stay(item)
             if fixed:
                 back = tools.travel_minutes(p, fixed[0].place, sit.trip.mode, date, _t(end))
@@ -249,24 +272,27 @@ def build(sit: Situation, tools: MockToolbox, order: list[Stop | Place]) -> Day 
                         return err
                     continue
             break
-        if end > _m(DAY_END) or (today and not today.contains(_t(start), _t(end))):
+        if today and not today.contains(_t(start), _t(end)):
             return f"{p.name} 영업시간 안에 못 들름"
+        if end > day_end:
+            return f"{p.name} 이날 일정 시간({_t(day_end):%H:%M}까지) 안에 못 끝남"
         if today and today.too_late(_t(start)):
             return f"{p.name} 입장 마감 지남"
         sid = item.id if isinstance(item, Stop) else p.id
-        add(Stop(id=sid, place=p, start=_t(start), end=_t(end), cost=p.fee or 0), minutes)
+        add(Stop(id=sid, place=p, start=_t(start), end=_t(end), cost=p.fee or 0, meal=meal), minutes)
     while fixed:
         if err := put_fixed():
             return err
-    return Day(date=date, stops=stops, legs=legs)
+    return sit.day.model_copy(update={"stops": stops, "legs": legs})
 
 
-def best_order(sit: Situation, tools: MockToolbox, items: list[Stop | Place]) -> Day | str:
+def best_order(sit: Situation, tools: MockToolbox, items: list[Stop | Place],
+               roles: dict[str, str] | None = None) -> Day | str:
     """오류 없는 순서 중 이동이 가장 짧은 것. 원래 순서를 먼저 본다."""
     orders = itertools.permutations(items) if len(items) <= MAX_PERMUTE else [items]
     best, best_travel, reason = None, None, "남은 일정이 없음"
     for order in orders:
-        day = build(sit, tools, list(order))
+        day = build(sit, tools, list(order), roles)
         if isinstance(day, str):
             reason = day
             continue
@@ -347,12 +373,15 @@ class Workbench:
         if bad := drop - set(movable):
             return {"ok": False, "reason": f"{min(bad)}: 뺄 수 없는 일정 (지났거나 예약)"}
         items = [by_id[replace[s.id]] if s.id in replace else s for s in self.sit.movable if s.id not in drop]
+        # 식당 자리에 새로 넣는 식당은 원래 식사(점심·저녁)를 물려받는다
+        roles = {pid: role for sid, pid in replace.items()
+                 if (role := _meal(movable[sid], False))}
         if keep_order:
-            day = build(self.sit, self.tools, items)
+            day = build(self.sit, self.tools, items, roles)
             if not isinstance(day, str) and (errs := errors(self.sit, day)):
                 day = errs[0].message
         else:
-            day = best_order(self.sit, self.tools, items)
+            day = best_order(self.sit, self.tools, items, roles)
         if isinstance(day, str):
             return {"ok": False, "reason": day}
         new_ids = set(replace.values())
