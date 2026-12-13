@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from app.agent import entry
 from app.config import settings
 from app.schemas import tools as t
+from app.tools.plans import PlanLimitError
 
 
 def check_internal_key(x_internal_key: str | None = Header(default=None)):
@@ -14,6 +15,11 @@ def check_internal_key(x_internal_key: str | None = Header(default=None)):
 
 
 app = FastAPI(title="Pibot AI", version="0.1.0")
+
+
+@app.exception_handler(PlanLimitError)
+async def plan_limit(_: Request, e: PlanLimitError):
+    return JSONResponse(status_code=429, content={"detail": str(e)})
 
 
 @app.exception_handler(NotImplementedError)
@@ -32,7 +38,7 @@ internal = [Depends(check_internal_key)]
 @app.post("/agent/plan-trip", response_model=t.PlanTripOut, dependencies=internal,
           summary="조건으로 일정을 만든다", operation_id="plan_trip")
 def plan_trip(req: t.TripRequest, x_user_id: str | None = Header(default=None)):
-    # X-User-Id: 카카오 길찾기 사용자당 하루 상한용 (없으면 상한 없이 전체 예산만)
+    # X-User-Id: 카카오 길찾기 사용자당 하루 상한, 일정 만들기 사용자당 3회 상한 (넘으면 429)
     return entry.plan_trip(req, user=x_user_id)
 
 

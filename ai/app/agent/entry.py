@@ -13,6 +13,7 @@ from app.schemas import tools as t
 from app.tools import real
 from app.tools.budget import default_budget
 from app.tools.mock import MockToolbox
+from app.tools.plans import PlanBook, default_plan_book
 from app.tools.real import RealToolbox
 from app.tools.routes import RouteBook
 
@@ -27,11 +28,25 @@ def default_tools(user: str | None = None) -> MockToolbox:
     return RealToolbox(None, kma, book=book, places=all_places())
 
 
-def plan_trip(req: t.TripRequest, tools: MockToolbox | None = None, user: str | None = None) -> t.PlanTripOut:
+def plan_trip(req: t.TripRequest, tools: MockToolbox | None = None, user: str | None = None,
+              selector=None, book: PlanBook | None = None) -> t.PlanTripOut:
     # Anthropic 키가 있으면 LLM 이 장소를 고르고, 없으면 규칙. 다 짠 뒤 최종 구간만 카카오로 확인
+    # 사용자당 횟수 상한을 먼저 보고, 만든 뒤 토큰·비용을 장부에 남긴다
+    book = book or default_plan_book()
+    book.check(user)
     tools = tools or default_tools(user)
-    out = graph.run_planning(req, tools, default_selector())
-    return confirm.confirm_trip(req, out.trip, tools)
+    selector = selector or default_selector()
+    model = getattr(selector, "model", None)
+    try:
+        out = graph.run_planning(req, tools, selector)
+        result = confirm.confirm_trip(req, out.trip, tools)
+    except Exception:
+        # 실패하면 횟수는 안 깎고 쓴 토큰만 남긴다
+        book.record(user, model, getattr(selector, "usage", {}), ok=False)
+        raise
+    row = book.record(user, model, getattr(selector, "usage", {}))
+    log.info("일정 만들기 비용 %.4f달러 (입력 %d, 출력 %d)", row["dollars"], row["input"], row["output"])
+    return result
 
 
 def _rules(req: t.ReplanIn, tools: MockToolbox, squeeze: bool = False) -> t.ReplanOut:
