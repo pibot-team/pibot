@@ -2,7 +2,7 @@
 
 import logging
 
-from app.agent import confirm, events, gap, graph, search
+from app.agent import confirm, events, fallback, gap, graph, search
 from app.agent import replan as replan_
 from app.agent import understand as understand_
 from app.agent.select import default_selector
@@ -34,21 +34,33 @@ def plan_trip(req: t.TripRequest, tools: MockToolbox | None = None, user: str | 
     return confirm.confirm_trip(req, out.trip, tools)
 
 
-def _options(req: t.ReplanIn, tools: MockToolbox) -> t.ReplanOut:
+def _rules(req: t.ReplanIn, tools: MockToolbox, squeeze: bool = False) -> t.ReplanOut:
     # 재계획 선택지는 전부 규칙으로 만든다 (비도). LLM 도구 루프는 느리고(최대 30초대) 전략이 한쪽으로 몰려서 안 쓴다.
     if req.event.type == "rain":
-        return replan_.replan_rain(req, tools)
+        return replan_.replan_rain(req, tools, squeeze=squeeze)
     if req.event.type == "free_time":
         # 빈 시간은 fill-gap
         raise NotImplementedError
-    return events.replan_event(req, tools)
+    return events.replan_event(req, tools, squeeze=squeeze)
+
+
+def _options(req: t.ReplanIn, tools: MockToolbox) -> t.ReplanOut:
+    # 모자라면 대체 사다리 (머무는 시간 줄이기 -> 빼고 쉬기 -> 마무리). 선택지 0개는 안 낸다
+    out = _rules(req, tools)
+    return fallback.fill(req, tools, out, lambda squeeze: _rules(req, tools, squeeze))
 
 
 def replan(req: t.ReplanIn, tools: MockToolbox | None = None, user: str | None = None) -> t.ReplanOut:
     tools = tools or default_tools(user)
     out = _options(req, tools)
     # 선택지마다 남은 구간을 카카오로 확인. 깨지면 고치거나 빼고, 실제값을 고정한 채 한 번 더 만든다
-    return confirm.confirm_options(req, out, tools, again=lambda: _options(req, tools))
+    out = confirm.confirm_options(req, out, tools, again=lambda: _options(req, tools))
+    if not out.options:
+        # 확인에서 다 빠졌으면 예약만 남긴 일정 (못 피하는 위반은 표시)
+        last = fallback.last_resort(req, tools)
+        out = confirm.confirm_options(req, last, tools, again=lambda: t.ReplanOut(options=[])) if last.options else last
+        out = out if out.options else last
+    return out
 
 
 def understand(req: t.UnderstandIn) -> t.UnderstandOut:

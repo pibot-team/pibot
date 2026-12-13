@@ -63,6 +63,9 @@ SKIP_TAGS = {"캠핑", "야영장", "반려동물병원", "애견미용실", "�
 RAIN_TAGS = {"실내관광지", "비.눈", "박물관", "미술/박물관", "미술관", "전시", "실내"}
 MAX_TURNS = 8
 SIDE_NAME = {"west": "서쪽", "east": "동쪽"}
+# 대체 사다리에서 관광지 머무는 시간의 최소(분). 확인 단계 최소 조정(confirm.MIN_STAY)과 같다
+SQUEEZE_STAY = 30
+SQUEEZED = " (머무는 시간 줄여서)"
 
 
 def _m(time: dt.time) -> int:
@@ -98,6 +101,8 @@ class Situation:
     wish: t.ReplanWish | None = None
     # 지금 일정을 일찍 끝내서 앞당겨지면 비 시간에 들어가는 일정
     pulled_into_rain: set[str] = field(default_factory=set)
+    # 대체 사다리 1단계: 관광지 머무는 시간을 최소(SQUEEZE_STAY)까지 줄여서 짠다 (식사·예약은 그대로)
+    squeeze: bool = False
 
     @property
     def avoid(self) -> set[str]:
@@ -214,10 +219,11 @@ class _Rough:
 
 # ---------------------------------------------------------------- 배치
 
-def _stay(item: Stop | Place) -> int:
-    if isinstance(item, Stop):
-        return _m(item.end) - _m(item.start)
-    return stay_minutes(item)
+def _stay(item: Stop | Place, squeeze: bool = False) -> int:
+    stay = _m(item.end) - _m(item.start) if isinstance(item, Stop) else stay_minutes(item)
+    if squeeze and not is_meal(_place(item)) and not (isinstance(item, Stop) and item.fixed):
+        return min(stay, SQUEEZE_STAY)
+    return stay
 
 
 def _place(item: Stop | Place) -> Place:
@@ -297,7 +303,7 @@ def build(sit: Situation, tools: MockToolbox, order: list[Stop | Place],
                 if start > _m(DINNER_TO):
                     return f"{p.name} 저녁 시간({DINNER_TO:%H:%M}까지) 지나서 도착"
                 start = max(start, _m(DINNER_AT))
-            end = start + _stay(item)
+            end = start + _stay(item, sit.squeeze)
             if fixed:
                 back = tools.travel_minutes(p, fixed[0].place, sit.trip.mode, date, _t(end))
                 if end + back > _m(fixed[0].start):
@@ -709,15 +715,20 @@ def _keeps_frozen(sit: Situation, day: Day) -> bool:
             and all(by_id.get(s.id) == s for s in sit.todo if s.fixed))
 
 
-def replan_rain(req: t.ReplanIn, tools: MockToolbox, planner=None, prefs: list[str] | None = None) -> t.ReplanOut:
+def replan_rain(req: t.ReplanIn, tools: MockToolbox, planner=None, prefs: list[str] | None = None,
+                squeeze: bool = False) -> t.ReplanOut:
     sit = situation(req, tools)
     if sit is None:
         return t.ReplanOut(options=[])
-    sit = with_pulled(sit, tools)
-    if not (to_replace(sit) or sit.cut):
-        return t.ReplanOut(options=[])
+    sit = dataclasses.replace(with_pulled(sit, tools), squeeze=squeeze)
     bench = Workbench(sit, tools)
     options: list[t.ReplanOption] = []
+    if not (to_replace(sit) or sit.cut):
+        # 비 오는 시간에 실외 일정이 없으면 고칠 게 없다. 그래도 빈 답 대신 그대로 가는 안을 준다
+        r = bench.make_option(keep_order=True)
+        if r["ok"]:
+            take(req, bench, [(r["option_id"], "비 오는 시간에 실외 일정 없음, 일정 그대로")], options)
+        return t.ReplanOut(options=options)
     take(req, bench, (planner or rule_plan)(bench, prefs or []), options)
     if planner and len(options) < 2:
         # LLM 이 낸 것 중 쓸 수 있는 게 모자라면 규칙 선택지로 채운다 (같은 일정은 빼고)
@@ -755,5 +766,7 @@ def take(req: t.ReplanIn, bench: Workbench, picked: list[tuple[str, str]], optio
         days = list(req.trip.days)
         days[sit.day_index] = day
         trip = req.trip.model_copy(update={"days": days})
+        if sit.squeeze:
+            label += SQUEEZED
         options.append(t.ReplanOption(label=with_numbers(sit, day, label), trip=trip, changed_stop_ids=_changed(sit.day, day),
                                       violations=check(sit, day)))

@@ -111,7 +111,7 @@ def user_strategy(label: str) -> str:
         return "빼고 쉬기"
     if "쉬었다 가기" in label:
         return "쉬었다 원래대로"
-    if any(w in label for w in ("밀기", "순서", "다음 일정으로")):
+    if any(w in label for w in ("밀기", "순서", "다음 일정으로", "일정 그대로")):
         return "원래대로"
     return "바꾸기"
 

@@ -118,9 +118,11 @@ def test_unfixable_option_is_dropped():
     stops = trip.days[0].stops
     at = dt.datetime.combine(DAY, stops[1].start) - dt.timedelta(minutes=20)
     req = t.ReplanIn(trip=trip, event=t.TripEvent(type="delay", at=at, location=A, minutes=10))
-    # 모든 구간이 3시간씩 걸린다고 답하면 어떤 선택지도 못 고친다
+    # 모든 구간이 3시간씩 걸린다고 답하면 어떤 선택지도 못 고친다 -> 다 빼고 예약만 남긴 안 하나 (0개는 안 냄)
     tools = RealToolbox(None, None, book=RouteBook(FakeKakao(extra=180)))
-    assert entry.replan(req, tools).options == []
+    opts = entry.replan(req, tools).options
+    assert len(opts) == 1 and "예약만 남기기" in opts[0].label
+    assert {s.place.id for s in opts[0].trip.days[0].stops} <= {s.place.id for s in stops}
 
 
 def test_confirm_uses_given_check_and_drops_when_it_never_passes():
@@ -155,3 +157,25 @@ def test_stage2_shrinks_only_stops_before_the_broken_one():
     stays = [(s.end.hour * 60 + s.end.minute) - (s.start.hour * 60 + s.start.minute) for s in day.stops]
     new = [(s.end.hour * 60 + s.end.minute) - (s.start.hour * 60 + s.start.minute) for s in got.stops]
     assert all(new[i] == stays[i] for i in after)
+
+
+def test_squeeze_shortens_only_sights():
+    from app.agent import replan as rp
+    trip = graph.run_planning(plan_req(), MockToolbox()).trip
+    stops = trip.days[0].stops
+    sight = next(s for s in stops if not s.meal and not s.fixed and (s.end.hour - s.start.hour) >= 1)
+    meal = next(s for s in stops if s.meal)
+    assert rp._stay(sight, squeeze=True) == rp.SQUEEZE_STAY
+    assert rp._stay(meal, squeeze=True) == rp._stay(meal)
+
+
+def test_ladder_never_returns_zero_options():
+    # 어떤 상황이든: 비·늦음·웨이팅·피곤·문 닫음 x 하루 여러 시각
+    trip = graph.run_planning(plan_req(), MockToolbox()).trip
+    stops = trip.days[0].stops
+    for kind in ("rain", "delay", "waiting", "tired", "closed"):
+        for s in stops[1:]:
+            at = dt.datetime.combine(DAY, s.start) - dt.timedelta(minutes=5)
+            ev = t.TripEvent(type=kind, at=at, location=A, minutes=90, place_id=s.place.id)
+            out = entry.replan(t.ReplanIn(trip=trip, event=ev), RealToolbox(None, None, book=RouteBook(None)))
+            assert out.options, (kind, s.place.name)

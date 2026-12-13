@@ -100,10 +100,12 @@ def test_waiting_at_lunch_keeps_lunch_time(trip, tools):
         assert no_errors(o)
 
 
-def test_waiting_at_reserved_stop_gives_nothing(trip, tools):
+def test_waiting_at_reserved_stop_gives_only_drop_options(trip, tools):
     booked = reserve_lunch(trip)
     lunch = booked.days[0].stops[1]
-    assert ask(booked, tools, type="waiting", at=at(12), minutes=40, place_id=lunch.place.id) == []
+    # 예약은 못 바꾼다. 그래도 0개 대신 새 장소 없이 빼는 안 (대체 사다리)
+    got = ask(booked, tools, type="waiting", at=at(12), minutes=40, place_id=lunch.place.id)
+    assert got and all("빼고" in o.label for o in got)
 
 
 def test_tired_rest_at_cafe_next_or_finish_early(trip, tools):
