@@ -63,6 +63,15 @@ def _cafes(places: list[Place]) -> int:
     return sum(is_cafe(p) for p in places)
 
 
+def same_name(a: Place, b: Place) -> bool:
+    # 장소 데이터에 같은 가게가 두 번 들어간 곳이 있다 (이름 같고 수백 m 차이). 같은 곳으로 친다
+    return a.id == b.id or a.name.replace(" ", "") == b.name.replace(" ", "")
+
+
+def _has(out: list[Place], p: Place) -> bool:
+    return any(same_name(p, q) for q in out)
+
+
 def _fill(chosen: list[Place], pool: list[Place], need: int, cafes: int = 0) -> list[Place]:
     """pool 순서대로 need 개까지. 카페는 이미 있는 것(cafes) 포함 하루 CAFES_PER_DAY 곳까지."""
     out = list(chosen)
@@ -70,7 +79,7 @@ def _fill(chosen: list[Place], pool: list[Place], need: int, cafes: int = 0) -> 
     for p in pool:
         if len(out) >= need:
             break
-        if p in out or (is_cafe(p) and cafes >= CAFES_PER_DAY):
+        if _has(out, p) or (is_cafe(p) and cafes >= CAFES_PER_DAY):
             continue
         cafes += is_cafe(p)
         out.append(p)
@@ -79,11 +88,17 @@ def _fill(chosen: list[Place], pool: list[Place], need: int, cafes: int = 0) -> 
 
 def _meals(d: DayAsk, kept: list[Place], picked: list[Place] = ()) -> list[Place]:
     """유지한 식당 + 고른 식당, 모자라면 점심 후보·저녁 후보 순서로. 점심 다음 저녁 순."""
-    out = list({p.id: p for p in reversed([*kept, *picked])}.values())[::-1][:d.n_meals]
+    out: list[Place] = []
+    for p in [*kept, *picked]:
+        if not _has(out, p):
+            out.append(p)
+    out = out[:d.n_meals]
     if d.need_meal and len(out) < d.n_meals and not kept:
-        out += [p for p in d.meals if p not in out][:1]
+        out += [p for p in d.meals if not _has(out, p)][:1]
     if d.need_dinner and len(out) < d.n_meals:
-        out += [p for p in d.dinners if p not in out][:d.n_meals - len(out)]
+        for p in d.dinners:
+            if len(out) < d.n_meals and not _has(out, p):
+                out.append(p)
     return out
 
 
