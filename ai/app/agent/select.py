@@ -224,7 +224,7 @@ class LLMSelector:
         self.fell_back = False
         try:
             res = self._client().messages.parse(
-                model=self.model, max_tokens=4000,
+                model=self.model, max_tokens=16000,  # 생각(adaptive thinking)도 여기서 나간다
                 messages=[{"role": "user", "content": prompt(req, days, self.ordered)}],
                 output_format=_Picks,
             )

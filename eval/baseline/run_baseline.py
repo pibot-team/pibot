@@ -233,9 +233,16 @@ class KakaoTravel:
         if key not in self.cache:
             import httpx
 
-            res = httpx.get(KAKAO_FUTURE, timeout=10, headers={"Authorization": f"KakaoAK {self.key}"},
-                            params={"origin": f"{a.lng},{a.lat}", "destination": f"{b.lng},{b.lat}",
-                                    "departure_time": dep.strftime("%Y%m%d%H%M")})
+            for attempt in range(3):  # 가끔 응답이 늦다
+                try:
+                    res = httpx.get(KAKAO_FUTURE, timeout=20, headers={"Authorization": f"KakaoAK {self.key}"},
+                                    params={"origin": f"{a.lng},{a.lat}", "destination": f"{b.lng},{b.lat}",
+                                            "departure_time": dep.strftime("%Y%m%d%H%M")})
+                    break
+                except httpx.TransportError:
+                    if attempt == 2:
+                        self.save()
+                        raise
             res.raise_for_status()
             route = res.json()["routes"][0]
             # 104 = 출발지와 도착지가 5m 이내

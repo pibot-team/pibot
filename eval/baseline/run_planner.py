@@ -30,15 +30,31 @@ MODEL = "claude-sonnet-5-5"
 LATE_OK = 10  # 이 분 미만 지연은 오류로 안 셈 (주 지표)
 
 
-def plan(requests: list[dict], places, planners: list[str], out: Path) -> None:
+PRICE = {"input": 2 / 1e6, "output": 10 / 1e6}  # Sonnet 5.5, 달러
+
+
+def spent(out: Path) -> float:
+    """이 폴더에 저장된 LLM 플래너 실행이 쓴 돈"""
+    total = 0.0
+    for path in (out / "llm").glob("*.json"):
+        usage = json.loads(path.read_text())["llm"]["usage"]
+        total += sum(usage[k] * PRICE[k] for k in PRICE)
+    return total
+
+
+def plan(requests: list[dict], places, planners: list[str], out: Path, repeats_llm: int = rb.REPEATS,
+         budget: float | None = None) -> None:
     kakao = rb.KakaoTravel()
     for name in planners:
-        repeats = rb.REPEATS if name == "llm" else 1
+        repeats = repeats_llm if name == "llm" else 1
         for req in requests:
             for k in range(repeats):
                 path = out / name / f"{req['id']}_{k}.json"
                 if path.exists():
                     continue
+                if name == "llm" and budget is not None and spent(out) >= budget:
+                    kakao.save()
+                    sys.exit(f"예산 {budget}달러에 닿아서 멈춤 (지금까지 {spent(out):.2f}달러)")
                 rain = {s: set(h) for s, h in (req.get("rain") or {}).items()}
                 tools = rb.KakaoToolbox(kakao, rain=rain, places=places)
                 treq = t.TripRequest(**{x: v for x, v in req.items() if x not in ("id", "rain")})
@@ -53,7 +69,8 @@ def plan(requests: list[dict], places, planners: list[str], out: Path) -> None:
                     "llm": {"calls": selector.calls, "usage": selector.usage, "filled": selector.filled}
                     if name == "llm" else None,
                 }, ensure_ascii=False) + "\n")
-                print(f"  {name} {path.stem}  검사 {len(rounds)}번  카카오 누적 {kakao.calls}")
+                cost = f"  누적 {spent(out):.2f}달러" if name == "llm" else ""
+                print(f"  {name} {path.stem}  검사 {len(rounds)}번  카카오 누적 {kakao.calls}{cost}", flush=True)
     kakao.save()
 
 
@@ -69,8 +86,12 @@ def day_rows(trip: Trip, tools, req: dict) -> list[dict]:
         late = [int(m.group(1)) for v in errs if v.type == "travel_time"
                 and (m := re.search(r"(\d+)분 늦게", v.message))]
         sights = [s.place for s in d.stops if s.place.category != "음식점"]
+        meals = [s for s in d.stops if s.place.category == "음식점"]
         rows.append({
             "other": any(v.type != "travel_time" for v in errs),
+            # 하루 길이와 식사 (하루 일정이 15~16시에 끝나던 문제를 보려고)
+            "end": d.stops[-1].end.hour * 60 + d.stops[-1].end.minute if d.stops else None,
+            "dinner": any(s.start.hour * 60 + s.start.minute >= 17 * 60 for s in meals),
             "types": Counter(v.type for v in errs),
             "late": max(late, default=0),
             "stops": len(d.stops),
@@ -80,6 +101,11 @@ def day_rows(trip: Trip, tools, req: dict) -> list[dict]:
             "sights": len(sights),
         })
     return rows
+
+
+def hhmm(minutes: list[int]) -> str:
+    avg = int(sum(minutes) / len(minutes)) if minutes else 0
+    return f"{avg // 60}:{avg % 60:02d}"
 
 
 def summarize(rows: list[dict]) -> dict:
@@ -95,6 +121,9 @@ def summarize(rows: list[dict]) -> dict:
         f"violation_{LATE_OK}min": round(sum(r["other"] or r["late"] >= LATE_OK for r in rows) / n, 3),
         "violation_no_travel": round(sum(r["other"] for r in rows) / n, 3),
         "stops_per_day": round(stops / n, 2),
+        # 마지막 날(비행기 시간대로 짧아질 수 있는 날)도 섞여 있다. 일정이 있는 날만
+        "avg_end": hhmm([r["end"] for r in rows if r["end"] is not None]),
+        "dinner_rate": round(sum(r["dinner"] for r in rows) / n, 3),
         "thin_days": sum(r["stops"] <= 2 for r in rows),
         "unknown_hours_rate": round(sum(r["unknown_hours"] for r in rows) / max(1, stops), 3),
         "pref_match": round(sum(r["pref"] for r in pref_rows) / max(1, sum(r["sights"] for r in pref_rows)), 3),
@@ -108,6 +137,12 @@ def score(requests: list[dict], places, out: Path) -> None:
     kakao = rb.KakaoTravel()
     rows: dict[str, list] = {}
     llm_cost = Counter()
+    # 예산으로 중간에 멈췄으면 LLM 플래너를 다 돌린 요청만 비교한다 (세 조건 모두 같은 요청)
+    if (out / "llm").exists():
+        done = [r for r in requests if len(list((out / "llm").glob(f"{r['id']}_*.json"))) >= rb.REPEATS]
+        if len(done) < len(requests):
+            print(f"LLM 플래너를 다 돌린 요청 {len(done)}/{len(requests)}건만 채점")
+        requests = done
     for req in requests:
         rain = {s: set(h) for s, h in (req.get("rain") or {}).items()}
         tools = rb.MockToolbox(rain=rain, places=places)
@@ -135,14 +170,14 @@ def score(requests: list[dict], places, out: Path) -> None:
     result = {k: summarize(v) for k, v in rows.items()}
     result["llm_cost"] = dict(llm_cost)
     (out / "score.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
-    print(f"{'':22}{'1분':>7}{f'{LATE_OK}분':>7}{'이동제외':>9}{'하루':>6}{'미확인':>8}{'취향':>7}")
+    print(f"{'':22}{'1분':>7}{f'{LATE_OK}분':>7}{'이동제외':>9}{'하루':>6}{'미확인':>8}{'취향':>7}{'끝':>7}{'저녁':>6}")
     for k, label in labels.items():
         if k not in result:
             continue
         s = result[k]
         print(f"{label:<18}{s['violation_1min']:>9.1%}{s[f'violation_{LATE_OK}min']:>7.1%}"
               f"{s['violation_no_travel']:>8.1%}{s['stops_per_day']:>7}{s['unknown_hours_rate']:>8.1%}"
-              f"{s['pref_match']:>7.1%}  {s['errors_by_type']}")
+              f"{s['pref_match']:>7.1%}{s['avg_end']:>7}{s['dinner_rate']:>6.0%}  {s['errors_by_type']}")
     print("LLM 플래너 비용", dict(llm_cost))
 
 
@@ -152,6 +187,8 @@ def main():
     p.add_argument("--only", help="요청 id 몇 개만 (쉼표)")
     p.add_argument("--planners", default="rule,llm")
     p.add_argument("--out", default="planner", help="runs/ 아래 결과 폴더 (코드 바꾼 전후 비교용)")
+    p.add_argument("--repeats", type=int, default=rb.REPEATS, help="LLM 플래너를 요청마다 몇 번 돌릴지")
+    p.add_argument("--budget", type=float, help="LLM 플래너가 이 달러를 넘으면 멈춤")
     a = p.parse_args()
     requests = json.loads((rb.ROOT / "eval" / "requests.json").read_text())
     if a.only:
@@ -161,7 +198,7 @@ def main():
         sys.exit("DB 연결 안 됨")
     out = rb.RUNS / a.out
     if a.step == "plan":
-        plan(requests, places, a.planners.split(","), out)
+        plan(requests, places, a.planners.split(","), out, a.repeats, a.budget)
     else:
         score(requests, places, out)
 
