@@ -109,10 +109,8 @@ def test_indoor_or_dry_current_stop_is_not_cut(trip):
 def test_no_rain_conflict_gives_no_options(trip):
     # 실외 일정이 비 시간과 안 겹침
     out = replan.replan_rain(rain_req(trip, at=dt.datetime(2026, 11, 3, 17, 30)), MockToolbox())
-    # 고칠 게 없으면 그대로 가는 안 하나 (선택지 0개는 안 냄)
-    assert len(out.options) == 1 and "일정 그대로" in out.options[0].label
-    names = [s.place.name for s in out.options[0].trip.days[0].stops]
-    assert names == [s.place.name for s in trip.days[0].stops]
+    # 고칠 게 없으면 빈 답이 아니라 영향 없다는 정상 응답
+    assert out.options == [] and out.status == "no_change" and out.message == "지금 일정은 영향 없어요"
 
 
 def test_dry_side_option_only_when_other_side_is_dry(trip, monkeypatch):

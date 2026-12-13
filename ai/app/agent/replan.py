@@ -66,6 +66,8 @@ SIDE_NAME = {"west": "서쪽", "east": "동쪽"}
 # 대체 사다리에서 관광지 머무는 시간의 최소(분). 확인 단계 최소 조정(confirm.MIN_STAY)과 같다
 SQUEEZE_STAY = 30
 SQUEEZED = " (머무는 시간 줄여서)"
+NO_CHANGE_MESSAGE = "지금 일정은 영향 없어요"
+MEAL_NAME = {"lunch": "점심", "dinner": "저녁"}
 
 
 def _m(time: dt.time) -> int:
@@ -724,16 +726,21 @@ def replan_rain(req: t.ReplanIn, tools: MockToolbox, planner=None, prefs: list[s
     bench = Workbench(sit, tools)
     options: list[t.ReplanOption] = []
     if not (to_replace(sit) or sit.cut):
-        # 비 오는 시간에 실외 일정이 없으면 고칠 게 없다. 그래도 빈 답 대신 그대로 가는 안을 준다
-        r = bench.make_option(keep_order=True)
-        if r["ok"]:
-            take(req, bench, [(r["option_id"], "비 오는 시간에 실외 일정 없음, 일정 그대로")], options)
-        return t.ReplanOut(options=options)
+        # 비 오는 시간에 실외 일정이 없으면 고칠 게 없다. 빈 답이 아니라 영향 없다는 정상 응답
+        return t.ReplanOut(options=[], status="no_change", message=NO_CHANGE_MESSAGE)
     take(req, bench, (planner or rule_plan)(bench, prefs or []), options)
     if planner and len(options) < 2:
         # LLM 이 낸 것 중 쓸 수 있는 게 모자라면 규칙 선택지로 채운다 (같은 일정은 빼고)
         take(req, bench, rule_plan(bench), options)
     return t.ReplanOut(options=options)
+
+
+def skipped_meals(sit: Situation, day: Day) -> str:
+    """식사를 빼는 선택지면 문구 앞에 "저녁 건너뛰고 " 처럼 드러낸다."""
+    before = {s.meal for s in sit.todo if s.meal}
+    after = {s.meal for s in day.stops[len(sit.done):] if s.meal}
+    lost = [MEAL_NAME[m] for m in ("lunch", "dinner") if m in before - after]
+    return f"{'·'.join(lost)} 건너뛰고 " if lost else ""
 
 
 def with_numbers(sit: Situation, day: Day, label: str) -> str:
@@ -766,6 +773,7 @@ def take(req: t.ReplanIn, bench: Workbench, picked: list[tuple[str, str]], optio
         days = list(req.trip.days)
         days[sit.day_index] = day
         trip = req.trip.model_copy(update={"days": days})
+        label = skipped_meals(sit, day) + label
         if sit.squeeze:
             label += SQUEEZED
         options.append(t.ReplanOption(label=with_numbers(sit, day, label), trip=trip, changed_stop_ids=_changed(sit.day, day),

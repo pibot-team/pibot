@@ -72,7 +72,7 @@ def last_resort(req: t.ReplanIn, tools: MockToolbox) -> t.ReplanOut:
         day = sit.day.model_copy(update={"stops": stops, "legs": legs})
     days = list(req.trip.days)
     days[sit.day_index] = day
-    label = rp.with_numbers(sit, day, "남은 일정 빼고 예약만 남기기")
+    label = rp.with_numbers(sit, day, rp.skipped_meals(sit, day) + "남은 일정 빼고 예약만 남기기")
     return t.ReplanOut(options=[t.ReplanOption(label=label, trip=req.trip.model_copy(update={"days": days}),
                                                changed_stop_ids=rp._changed(sit.day, day),
                                                violations=rp.check(sit, day))])
@@ -81,7 +81,7 @@ def last_resort(req: t.ReplanIn, tools: MockToolbox) -> t.ReplanOut:
 def fill(req: t.ReplanIn, tools: MockToolbox, out: t.ReplanOut, rerun) -> t.ReplanOut:
     """rerun(squeeze=True) -> 같은 규칙을 머무는 시간 줄여서 다시 돌린 결과."""
     options = list(out.options)
-    if len(options) >= ENOUGH:
+    if len(options) >= ENOUGH or out.status == "no_change":
         return out
     sit = _situation(req, tools)
     if sit is None:

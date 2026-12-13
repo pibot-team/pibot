@@ -55,7 +55,7 @@ def replan(req: t.ReplanIn, tools: MockToolbox | None = None, user: str | None =
     out = _options(req, tools)
     # 선택지마다 남은 구간을 카카오로 확인. 깨지면 고치거나 빼고, 실제값을 고정한 채 한 번 더 만든다
     out = confirm.confirm_options(req, out, tools, again=lambda: _options(req, tools))
-    if not out.options:
+    if not out.options and out.status != "no_change":
         # 확인에서 다 빠졌으면 예약만 남긴 일정 (못 피하는 위반은 표시)
         last = fallback.last_resort(req, tools)
         out = confirm.confirm_options(req, last, tools, again=lambda: t.ReplanOut(options=[])) if last.options else last

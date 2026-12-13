@@ -178,7 +178,8 @@ def test_ladder_never_returns_zero_options():
             at = dt.datetime.combine(DAY, s.start) - dt.timedelta(minutes=5)
             ev = t.TripEvent(type=kind, at=at, location=A, minutes=90, place_id=s.place.id)
             out = entry.replan(t.ReplanIn(trip=trip, event=ev), RealToolbox(None, None, book=RouteBook(None)))
-            assert out.options, (kind, s.place.name)
+            assert out.options or out.status == "no_change", (kind, s.place.name)
+            assert not (out.options and out.status == "no_change")
 
 
 def test_plan_day_that_cannot_be_fixed_is_flagged():
@@ -188,3 +189,14 @@ def test_plan_day_that_cannot_be_fixed_is_flagged():
     assert tools.book.stages == [4]
     flags = [v for v in out.violations if v.message == confirm.UNFIXED_MESSAGE]
     assert len(flags) == 1 and flags[0].severity == "error" and flags[0].date == DAY
+
+
+def test_option_that_drops_a_meal_says_so():
+    from app.agent import replan as rp
+    trip = graph.run_planning(plan_req(), MockToolbox()).trip
+    req = t.ReplanIn(trip=trip, event=t.TripEvent(type="tired", at=dt.datetime.combine(DAY, dt.time(9)), location=A))
+    sit = rp.situation(req, MockToolbox())
+    meal = next(s.meal for s in sit.todo if s.meal)
+    without = sit.day.model_copy(update={"stops": [s for s in sit.day.stops if s.meal != meal]})
+    assert rp.skipped_meals(sit, without) == f"{rp.MEAL_NAME[meal]} 건너뛰고 "
+    assert rp.skipped_meals(sit, sit.day) == ""

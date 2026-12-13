@@ -1012,6 +1012,26 @@
             },
             "type": "array",
             "title": "Options"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "options",
+              "no_change"
+            ],
+            "title": "Status",
+            "default": "options"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
           }
         },
         "type": "object",

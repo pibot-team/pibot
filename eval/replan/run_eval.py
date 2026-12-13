@@ -111,13 +111,19 @@ def user_strategy(label: str) -> str:
         return "빼고 쉬기"
     if "쉬었다 가기" in label:
         return "쉬었다 원래대로"
-    if any(w in label for w in ("밀기", "순서", "다음 일정으로", "일정 그대로")):
+    if any(w in label for w in ("밀기", "순서", "다음 일정으로")):
         return "원래대로"
     return "바꾸기"
 
 
-def where(day: Day, at: dt.time) -> t.LatLng:
-    """그 시각에 있는 곳: 이미 시작한 마지막 일정, 없으면 첫 일정"""
+def where(day: Day, at: dt.time, kind: str | None = None, place: int | None = None) -> t.LatLng:
+    """그 시각에 여행자가 있는 곳 (12/13 점검).
+    - 웨이팅·문 닫음: 말한 그 가게 앞 (줄 서 있거나 막 도착해서 못 들어감). 일정상 시작 전이어도 그곳
+    - 비·늦음·피곤·빈 시간: 이미 시작한 마지막 일정 (머무는 중이면 거기, 이동 중이면 막 떠난 곳),
+      첫 일정 전이면 첫 일정 (숙소 위치가 없어서 대신)"""
+    if kind in ("waiting", "closed") and place is not None:
+        p = day.stops[place].place
+        return t.LatLng(lat=p.lat, lng=p.lng)
     started = [s for s in day.stops if s.start <= at] or day.stops[:1]
     p = started[-1].place
     return t.LatLng(lat=p.lat, lng=p.lng)
@@ -194,7 +200,7 @@ def run(label: str, understand_mode: str, replan_mode: str, cases_file: str = "c
         day = trip.days[c["day"]]
         at_t = dt.time.fromisoformat(c["at"])
         at = dt.datetime.combine(day.date, at_t)
-        loc = where(day, at_t)
+        loc = where(day, at_t, c["kind"], c.get("place"))
         place_id = day.stops[c["place"]].place.id if "place" in c else None
         row = {"id": c["id"], "kind": c["kind"],
                "before": [s.place.name for s in day.stops if s.start >= at_t]}
@@ -234,6 +240,8 @@ def run(label: str, understand_mode: str, replan_mode: str, cases_file: str = "c
         else:
             out = entry.replan(req, tools)
         row["replan_sec"] = round(time.time() - t0, 2)
+        row["status"] = out.status
+        row["message"] = out.message
         book = tools.book
         row["kakao"] = {"wanted": len(book.wanted), "asked": book.asked, "real": len(book.real),
                         "over": len(book.over), "rough": len(book.rough), "stages": book.stages}
@@ -343,19 +351,29 @@ def split(rows: list[dict], key: str) -> str:
 
 def summary(results: list[dict], base: dict | None = None) -> dict:
     relabel(results)
-    rp_rows = [r for r in results if r["kind"] in REPLAN_KINDS]
-    rain = [r for r in results if r["kind"] == "rain"]
+    # 지표 정의 (12/13 동결, 홀드아웃 측정까지 안 바꿈)
+    # - 고칠 게 없는 상황(status=no_change)은 선택지 지표에서 빼고, 정상 응답이 나갔는지로 따로 판정
+    # - 선택지 0개 / 2개 이상 / 전략 갈림은 고칠 게 있는 상황 기준
+    all_rp = [r for r in results if r["kind"] in REPLAN_KINDS]
+    none_rows = [r for r in all_rp if r.get("status") == "no_change"]
+    rp_rows = [r for r in all_rp if r.get("status") != "no_change"]
+    rain = [r for r in rp_rows if r["kind"] == "rain"]
     opts = [o for r in rp_rows for o in r["options"]]
     multi = [r for r in rp_rows if len(r["options"]) >= 2]
     out = {
+        "고칠 게 있는 상황": len(rp_rows),
+        "고칠 게 없는 상황: 정상 응답(영향 없음 문구, 선택지 없음)": (
+            f"{sum(bool(r.get('message')) and not r['options'] for r in none_rows)}/{len(none_rows)}"
+            + (f" {[r['id'] for r in none_rows]}" if none_rows else "")),
         "이해 종류 맞음": sum(r["understand"]["kind_ok"] for r in results) / len(results),
         "이해 분·장소 맞음": sum(r["understand"]["minutes_ok"] and r["understand"]["place_ok"]
                            for r in results) / len(results),
-        "선택지 0개": sum(not r["options"] for r in rp_rows),
-        "선택지 2개 이상": len(multi) / len(rp_rows),
+        "선택지 0개 (고칠 게 있는 상황)": sum(not r["options"] for r in rp_rows),
+        "선택지 2개 이상 (고칠 게 있는 상황 기준)": f"{len(multi)}/{len(rp_rows)} = {len(multi) / len(rp_rows):.0%}",
         "선택지 평균": len(opts) / len(rp_rows),
         "검사 오류 있는 선택지": sum(o["errors"] > 0 for o in opts),
-        "식사 빠진 선택지": sum(bool(o["meal_lost"]) for o in opts),
+        "식사 빠진 선택지 (문구에 건너뜀 표시된 것)": f"{sum(bool(o['meal_lost']) for o in opts)} "
+                                         f"({sum(bool(o['meal_lost']) and '건너뛰고' in o['label'] for o in opts)})",
         "40분 넘는 이동 있는 선택지": sum(o["long_moves"] > 0 for o in opts),
         "전략이 갈림 (사용자 관점, 2개 이상 중)": (sum(len({o["user_strategy"] for o in r["options"]}) >= 2
                                            for r in multi) / len(multi)) if multi else 0.0,
@@ -365,7 +383,7 @@ def summary(results: list[dict], base: dict | None = None) -> dict:
         "남은 장소 겹침 평균": (statistics.mean(r["overlap"] for r in multi) if multi else None),
         "빈 시간 추천 0곳": sum(not r["suggestions"] for r in results if r["kind"] == "free_time"),
         "이해 p50·p90·최대(초)": [pct([r["understand_sec"] for r in results], q) for q in (0.5, 0.9, 1.0)],
-        "재계획 p50·p90·최대(초)": [pct([r["replan_sec"] for r in rp_rows], q) for q in (0.5, 0.9, 1.0)],
+        "재계획 p50·p90·최대(초)": [pct([r["replan_sec"] for r in all_rp], q) for q in (0.5, 0.9, 1.0)],
     }
     k = [r["kakao"] for r in rp_rows if "kakao" in r]
     if k:
