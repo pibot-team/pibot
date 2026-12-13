@@ -41,6 +41,47 @@ from app.schemas import tools as t
 from app.schemas.itinerary import Day, Trip
 
 RUNS = HERE / "runs"
+# 100만 토큰당 달러 (입력, 출력)
+PRICE = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.00, 10.00)}
+
+
+class Meter:
+    """Anthropic 클라이언트를 감싸서 모델별 토큰과 호출 수를 센다 (실패해서 예외가 난 호출은 못 셈)."""
+
+    def __init__(self, timeout: float):
+        import anthropic
+
+        from app.config import settings
+
+        self.inner = anthropic.Anthropic(api_key=settings.anthropic_api_key or None,
+                                         timeout=timeout, max_retries=1)
+        self.messages = self
+        self.usage: dict[str, Counter] = {}
+
+    def _count(self, model: str, res):
+        u = self.usage.setdefault(model, Counter())
+        u["calls"] += 1
+        u["input"] += res.usage.input_tokens
+        u["output"] += res.usage.output_tokens
+        return res
+
+    def parse(self, **kw):
+        return self._count(kw["model"], self.inner.messages.parse(**kw))
+
+    def create(self, **kw):
+        return self._count(kw["model"], self.inner.messages.create(**kw))
+
+
+def cost(meters: list["Meter"]) -> dict:
+    out = {}
+    for m in meters:
+        for model, u in m.usage.items():
+            o = out.setdefault(model, Counter())
+            o.update(u)
+    for model, u in out.items():
+        pin, pout = PRICE.get(model, (0, 0))
+        u["dollars"] = round(u["input"] * pin / 1e6 + u["output"] * pout / 1e6, 4)
+    return {k: dict(v) for k, v in out.items()}
 REPLAN_KINDS = {"rain", "delay", "waiting", "tired", "closed"}
 MOVE_CAP = rp.MAX_MOVE_MINUTES
 
@@ -92,8 +133,15 @@ def run(label: str, understand_mode: str, replan_mode: str) -> None:
     if places is None:
         sys.exit("DB 연결 안 됨")
     tools = rb.KakaoToolbox(kakao, places=places)
-    llm_u = un.LLMUnderstander() if understand_mode == "llm" else None
-    llm_r = rp.LLMReplanner() if replan_mode == "llm" else None
+    # 운영과 같은 시간 제한 (이해 15초, 재계획 30초)
+    meters = []
+    llm_u = llm_r = None
+    if understand_mode == "llm":
+        meters.append(Meter(15))
+        llm_u = un.LLMUnderstander(client=meters[-1])
+    if replan_mode == "llm":
+        meters.append(Meter(30))
+        llm_r = rp.LLMReplanner(client=meters[-1])
     cases = json.loads((HERE / "cases.json").read_text())
     results = []
     for c in cases:
@@ -163,7 +211,10 @@ def run(label: str, understand_mode: str, replan_mode: str) -> None:
     kakao.save()
     RUNS.mkdir(parents=True, exist_ok=True)
     (RUNS / f"{label}.json").write_text(json.dumps(results, ensure_ascii=False, indent=1) + "\n")
+    spent = cost(meters)
+    (RUNS / f"{label}_cost.json").write_text(json.dumps(spent, indent=1) + "\n")
     report(label, results)
+    print("  비용:", spent or "LLM 안 씀", f"합계 {sum(v['dollars'] for v in spent.values()):.4f}달러")
 
 
 def pct(xs: list[float], q: float) -> float:
