@@ -20,6 +20,7 @@ from app.schemas.itinerary import Day, Leg, Violation
 
 # 2단계에서 머무는 시간을 줄이는 한도 (원래의 75% 까지, 30분 밑으로는 안 줄임)
 SHRINK = 0.75
+UNFIXED_MESSAGE = "실제 이동시간으로 확인했더니 이날 일정이 맞지 않는데 고치지 못함. 출발 전에 시간을 다시 확인해 주세요"
 MIN_STAY = 30
 # 3단계에서 순서를 다 해보는 장소 수 상한
 MAX_PERMUTE = 6
@@ -198,7 +199,7 @@ def confirm_trip(req: t.TripRequest, trip, tools) -> t.PlanTripOut:
     rainy = {d.date: tools.rainy_hours(_center([s.place for s in d.stops]), d.date) for d in trip.days if d.stops}
     if book is None:
         return t.PlanTripOut(trip=trip, violations=check_trip(trip, rainy))
-    days = []
+    days, unfixed = [], []
     for day in trip.days:
         got, stage = confirm_day(day, book, req.mode, rainy.get(day.date))
         if got is None:
@@ -206,10 +207,12 @@ def confirm_trip(req: t.TripRequest, trip, tools) -> t.PlanTripOut:
         if got is None:
             stage = 4
             got = with_real_legs(day, book, req.mode)
+            # 못 고친 날은 조용히 내보내지 않는다: 검사기 결과와 별도로 그날 전체에 표시
+            unfixed.append(Violation(type="travel_time", date=day.date, message=UNFIXED_MESSAGE))
         book.stages.append(stage)
         days.append(got)
     trip = trip.model_copy(update={"days": days})
-    return t.PlanTripOut(trip=trip, violations=check_trip(trip, rainy))
+    return t.PlanTripOut(trip=trip, violations=unfixed + check_trip(trip, rainy))
 
 
 def confirm_options(req: t.ReplanIn, out: t.ReplanOut, tools, again=None, limit: int = 3) -> t.ReplanOut:

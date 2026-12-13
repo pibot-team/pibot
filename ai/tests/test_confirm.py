@@ -179,3 +179,12 @@ def test_ladder_never_returns_zero_options():
             ev = t.TripEvent(type=kind, at=at, location=A, minutes=90, place_id=s.place.id)
             out = entry.replan(t.ReplanIn(trip=trip, event=ev), RealToolbox(None, None, book=RouteBook(None)))
             assert out.options, (kind, s.place.name)
+
+
+def test_plan_day_that_cannot_be_fixed_is_flagged():
+    # 모든 구간이 5시간이면 어떤 순서로도 못 맞춘다 -> 그날에 위반 표시
+    tools = RealToolbox(None, None, book=RouteBook(FakeKakao(extra=300)))
+    out = entry.plan_trip(plan_req(), tools)
+    assert tools.book.stages == [4]
+    flags = [v for v in out.violations if v.message == confirm.UNFIXED_MESSAGE]
+    assert len(flags) == 1 and flags[0].severity == "error" and flags[0].date == DAY
