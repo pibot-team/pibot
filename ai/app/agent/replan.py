@@ -12,8 +12,6 @@ import datetime as dt
 import itertools
 import json
 import logging
-import math
-import time
 from dataclasses import dataclass, field
 
 from app.agent.kinds import is_meal, kind, on_chuja
@@ -44,12 +42,6 @@ MAX_OPTIONS = 3
 MAX_PERMUTE = 6
 # 순서 후보 중 실제 이동시간으로 다시 보는 개수
 REAL_ORDERS = 4
-# 재계획 한 번에 길찾기에 쓰는 시간 상한(초). 넘으면 어림값으로 (카카오 한 번 시간 제한 3초가 더해질 수 있음)
-REQUEST_BUDGET_SEC = 6
-# 카카오가 이만큼 실패하면 (한도 초과 등) 남은 구간은 어림값으로
-FAIL_LIMIT = 2
-# 어림값에 얹는 여유. 저장해 둔 카카오 9,307구간에서 실제(주차 포함)/어림의 95%가 1.5배 안이었다
-ROUGH_MARGIN = 1.5
 # 빼는 안을 냈을 때 이보다 긴 빈 시간이 생기면 그대로는 안 내고 쉬는 곳을 끼운다(분)
 LONG_GAP = 120
 # 비 맞는 곳을 뺄 때 앞당겨져 새로 비 맞는 곳을 더 빼 보는 횟수
@@ -205,43 +197,6 @@ def with_pulled(sit: Situation, tools: MockToolbox) -> Situation:
         return sit
     ids = {v.stop_id for v in errors(sit, day) if v.type == "rain_outdoor"}
     return dataclasses.replace(sit, pulled_into_rain=ids)
-
-
-class OneRequest:
-    """재계획 한 번 동안 같은 구간은 출발 시각이 달라도 한 번만 묻는다.
-    순서를 여러 개 맞춰 보면 같은 구간을 시각만 바꿔 계속 부르게 돼서 카카오 호출이 수백 번까지 늘었다.
-
-    전체 시간 제한: 길찾기에 REQUEST_BUDGET_SEC 넘게 쓰거나 카카오가 FAIL_LIMIT 번 실패하면(한도 초과·느림)
-    남은 구간은 직선거리 어림에 여유(ROUGH_MARGIN 배)를 얹은 값으로 검사한다. rough 가 True 면 어림값을 쓴 것."""
-
-    def __init__(self, tools: MockToolbox, budget: float = REQUEST_BUDGET_SEC):
-        self._tools = tools
-        self._memo: dict[tuple, int] = {}
-        self._budget = budget
-        self._start = time.monotonic()
-        self._fail0 = self._failures()
-        self.rough = False
-
-    def __getattr__(self, name):
-        return getattr(self._tools, name)
-
-    def _failures(self) -> int:
-        return getattr(getattr(self._tools, "kakao", None), "failures", 0) or 0
-
-    def travel_minutes(self, a, b, mode="car", date: dt.date | None = None, at: dt.time | None = None) -> int:
-        key = (round(a.lat, 5), round(a.lng, 5), round(b.lat, 5), round(b.lng, 5), mode)
-        if key in self._memo:
-            return self._memo[key]
-        if not self.rough and (time.monotonic() - self._start > self._budget
-                               or self._failures() - self._fail0 >= FAIL_LIMIT):
-            log.warning("재계획 길찾기 시간 초과·실패, 남은 구간은 어림값으로")
-            self.rough = True
-        if self.rough:
-            km = haversine_km(t.LatLng(lat=a.lat, lng=a.lng), t.LatLng(lat=b.lat, lng=b.lng))
-            self._memo[key] = math.ceil(_estimate_minutes(km, mode) * ROUGH_MARGIN)
-        else:
-            self._memo[key] = self._tools.travel_minutes(a, b, mode, date, at)
-        return self._memo[key]
 
 
 class _Rough:
@@ -755,7 +710,6 @@ def _keeps_frozen(sit: Situation, day: Day) -> bool:
 
 
 def replan_rain(req: t.ReplanIn, tools: MockToolbox, planner=None, prefs: list[str] | None = None) -> t.ReplanOut:
-    tools = OneRequest(tools)
     sit = situation(req, tools)
     if sit is None:
         return t.ReplanOut(options=[])

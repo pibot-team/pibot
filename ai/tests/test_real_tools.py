@@ -30,17 +30,17 @@ def kakao_reply(code=0, sec=1500):
 
 # ---------------------------------------------------------------- 카카오
 
-def test_kakao_minutes_with_parking_and_cache():
+def test_kakao_minutes_with_parking_and_no_cache():
     c, seen = client(kakao_reply(sec=1500))
     kakao = KakaoDirections("k", c)
     # 지난 날짜는 다음 주로 바뀌므로 테스트는 늘 앞으로의 날짜로
     future = dt.date.today() + dt.timedelta(days=3)
-    assert kakao.minutes(JEJU, SEOGWIPO, future, dt.time(10, 20)) == 25 + 5
-    # 같은 시간대면 다시 묻지 않는다
-    assert kakao.minutes(JEJU, SEOGWIPO, future, dt.time(10, 50)) == 30
-    assert len(seen) == 1
+    assert kakao.minutes(JEJU, SEOGWIPO, future, dt.time(10, 25)) == 25 + 5
+    # 카카오 정책상 응답값을 저장하지 않는다: 같은 구간·시각도 다시 묻는다
+    assert kakao.minutes(JEJU, SEOGWIPO, future, dt.time(10, 25)) == 30
+    assert len(seen) == 2
     assert seen[0].headers["Authorization"] == "KakaoAK k"
-    assert seen[0].url.params["departure_time"] == f"{future:%Y%m%d}1000"
+    assert seen[0].url.params["departure_time"] == f"{future:%Y%m%d}1020"
 
 
 def test_kakao_no_road_and_same_place():
@@ -66,7 +66,7 @@ def test_kakao_past_date_uses_next_same_weekday():
     dep = KakaoDirections.departure(dt.date(2026, 11, 3), dt.time(14, 30), today=dt.date(2026, 11, 28))
     assert dep.weekday() == dt.date(2026, 11, 3).weekday()
     assert dep.date() > dt.date(2026, 11, 28)
-    assert dep.time() == dt.time(14, 0)
+    assert dep.time() == dt.time(14, 30)
 
 
 # ---------------------------------------------------------------- 기상청

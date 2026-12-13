@@ -4,7 +4,7 @@
     cd ai && python ../eval/baseline/run_planner.py plan                  # 30건 (runs/planner 에 저장, 있으면 건너뜀)
     cd ai && python ../eval/baseline/run_planner.py score
 
-- 이동시간은 카카오 (run_baseline 과 같은 캐시). 플래너도 짤 때 같은 값을 쓴다
+- 이동시간은 카카오 (저장 안 함, 평가 하루 예산 안에서). 호출이 많아 새 구조로 다시 짜야 함
 - 검사·수정 없음은 따로 돌리지 않고 같은 실행의 첫 검사 결과를 쓴다 (짝지은 비교)
 - LLM 플래너는 3번, 규칙 플래너는 결과가 같아서 1번
 """

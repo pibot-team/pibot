@@ -12,6 +12,7 @@ from app.schemas.itinerary import Place
 from app.tools.kakao import KakaoDirections
 from app.tools.kma import KmaForecast
 from app.tools.mock import MockToolbox, haversine_km
+from app.tools.routes import RouteBook
 
 
 def _point(p: Place | t.LatLng) -> t.LatLng:
@@ -19,12 +20,17 @@ def _point(p: Place | t.LatLng) -> t.LatLng:
 
 
 class RealToolbox(MockToolbox):
-    def __init__(self, kakao: KakaoDirections | None = None, kma: KmaForecast | None = None, **kw):
+    def __init__(self, kakao: KakaoDirections | None = None, kma: KmaForecast | None = None,
+                 book: RouteBook | None = None, **kw):
         super().__init__(**kw)
         self.kakao = kakao
         self.kma = kma
+        # 운영: 짜고 검사할 땐 보수적 어림, 최종 일정만 카카오로 확인 (app/tools/routes.py, app/agent/confirm.py)
+        self.book = book
 
     def travel_minutes(self, a, b, mode="car", date: dt.date | None = None, at: dt.time | None = None) -> int:
+        if self.book is not None:
+            return self.book.travel_minutes(a, b, mode, date, at)
         # 카카오는 차만. 출발 시각을 모르는 호출은 가짜 도구 값
         if self.kakao and mode == "car" and date and at:
             minutes = self.kakao.minutes(_point(a), _point(b), date, at)
@@ -33,6 +39,10 @@ class RealToolbox(MockToolbox):
         return super().travel_minutes(a, b, mode)
 
     def get_travel_time(self, req: t.TravelTimeIn) -> t.TravelTimeOut:
+        if self.book is not None:
+            minutes = self.book.travel_minutes(req.origin, req.dest, req.mode)
+            return t.TravelTimeOut(minutes=minutes, distance_km=round(haversine_km(req.origin, req.dest), 1),
+                                   source="estimate")
         if self.kakao and req.mode == "car" and req.depart_at:
             dep = req.depart_at
             minutes = self.kakao.minutes(req.origin, req.dest, dep.date(), dep.time())
