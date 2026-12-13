@@ -29,6 +29,8 @@ class KakaoDirections:
         self.client = client or httpx.Client(timeout=TIMEOUT)
         self.cache: dict[str, int | None] = {}
         self.calls = 0
+        # 실패한 호출 수 (한도 초과·시간 초과 등). 재계획은 이게 늘면 어림값으로 바꾼다
+        self.failures = 0
 
     @staticmethod
     def departure(date: dt.date, at: dt.time, today: dt.date | None = None) -> dt.datetime:
@@ -54,6 +56,7 @@ class KakaoDirections:
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
             # 일시적인 실패일 수 있어 저장하지 않는다
             log.warning("카카오 길찾기 실패: %s", type(e).__name__)
+            self.failures += 1
             return None
         self.calls += 1
         code = route.get("result_code")

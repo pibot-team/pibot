@@ -28,7 +28,7 @@ def options(trip):
     tools = MockToolbox(rain={"west": {13, 14}}, places=(*load_places(), GALLERY))
     event = t.TripEvent(type="rain", at=AT, location=WEST)
     out = replan.replan_rain(t.ReplanIn(trip=trip, event=event), tools).options
-    assert [o.label for o in out] == ["비 맞는 곳을 근처 실내로 바꾸기", "비 맞는 협재해수욕장, 새별오름 빼고 여유 있게",
+    assert [o.label.split(" (이동")[0] for o in out] == ["비 맞는 곳을 근처 실내로 바꾸기", "비 맞는 협재해수욕장, 새별오름 빼고 여유 있게",
                                       "다른 종류 실내로 바꾸기"]
     # 여기선 고르는 말 이해만 본다. 바꾸는 안 두 개(카페, 전시관)만 보여 준 것으로
     return [out[0], out[2]]
@@ -151,7 +151,7 @@ def test_wish_feeds_replan(trip, options):
     out = ask("전시관 말고 카페 같은 데", trip, options)
     tools = MockToolbox(rain={"west": {13, 14}}, places=(*load_places(), GALLERY))
     again = replan.replan_rain(t.ReplanIn(trip=trip, event=out.event, wish=out.wish), tools).options
-    assert again and again[0].label == "카페 쪽으로 바꾸기"
+    assert again and again[0].label.split(" (이동")[0] == "카페 쪽으로 바꾸기"
     for o in again:
         stops = o.trip.days[0].stops
         assert "t-gallery" not in {s.place.id for s in stops}

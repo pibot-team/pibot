@@ -12,6 +12,8 @@ import datetime as dt
 import itertools
 import json
 import logging
+import math
+import time
 from dataclasses import dataclass, field
 
 from app.agent.kinds import is_meal, kind, on_chuja
@@ -42,6 +44,14 @@ MAX_OPTIONS = 3
 MAX_PERMUTE = 6
 # 순서 후보 중 실제 이동시간으로 다시 보는 개수
 REAL_ORDERS = 4
+# 재계획 한 번에 길찾기에 쓰는 시간 상한(초). 넘으면 어림값으로 (카카오 한 번 시간 제한 3초가 더해질 수 있음)
+REQUEST_BUDGET_SEC = 6
+# 카카오가 이만큼 실패하면 (한도 초과 등) 남은 구간은 어림값으로
+FAIL_LIMIT = 2
+# 어림값에 얹는 여유. 저장해 둔 카카오 9,307구간에서 실제(주차 포함)/어림의 95%가 1.5배 안이었다
+ROUGH_MARGIN = 1.5
+# 빼는 안을 냈을 때 이보다 긴 빈 시간이 생기면 그대로는 안 내고 쉬는 곳을 끼운다(분)
+LONG_GAP = 120
 # 비 맞는 곳을 뺄 때 앞당겨져 새로 비 맞는 곳을 더 빼 보는 횟수
 DROP_ROUNDS = 3
 NEARBY_LIMIT = 8
@@ -199,18 +209,37 @@ def with_pulled(sit: Situation, tools: MockToolbox) -> Situation:
 
 class OneRequest:
     """재계획 한 번 동안 같은 구간은 출발 시각이 달라도 한 번만 묻는다.
-    순서를 여러 개 맞춰 보면 같은 구간을 시각만 바꿔 계속 부르게 돼서 카카오 호출이 수백 번까지 늘었다."""
+    순서를 여러 개 맞춰 보면 같은 구간을 시각만 바꿔 계속 부르게 돼서 카카오 호출이 수백 번까지 늘었다.
 
-    def __init__(self, tools: MockToolbox):
+    전체 시간 제한: 길찾기에 REQUEST_BUDGET_SEC 넘게 쓰거나 카카오가 FAIL_LIMIT 번 실패하면(한도 초과·느림)
+    남은 구간은 직선거리 어림에 여유(ROUGH_MARGIN 배)를 얹은 값으로 검사한다. rough 가 True 면 어림값을 쓴 것."""
+
+    def __init__(self, tools: MockToolbox, budget: float = REQUEST_BUDGET_SEC):
         self._tools = tools
         self._memo: dict[tuple, int] = {}
+        self._budget = budget
+        self._start = time.monotonic()
+        self._fail0 = self._failures()
+        self.rough = False
 
     def __getattr__(self, name):
         return getattr(self._tools, name)
 
+    def _failures(self) -> int:
+        return getattr(getattr(self._tools, "kakao", None), "failures", 0) or 0
+
     def travel_minutes(self, a, b, mode="car", date: dt.date | None = None, at: dt.time | None = None) -> int:
         key = (round(a.lat, 5), round(a.lng, 5), round(b.lat, 5), round(b.lng, 5), mode)
-        if key not in self._memo:
+        if key in self._memo:
+            return self._memo[key]
+        if not self.rough and (time.monotonic() - self._start > self._budget
+                               or self._failures() - self._fail0 >= FAIL_LIMIT):
+            log.warning("재계획 길찾기 시간 초과·실패, 남은 구간은 어림값으로")
+            self.rough = True
+        if self.rough:
+            km = haversine_km(t.LatLng(lat=a.lat, lng=a.lng), t.LatLng(lat=b.lat, lng=b.lng))
+            self._memo[key] = math.ceil(_estimate_minutes(km, mode) * ROUGH_MARGIN)
+        else:
             self._memo[key] = self._tools.travel_minutes(a, b, mode, date, at)
         return self._memo[key]
 
@@ -465,6 +494,29 @@ class Workbench:
 
 # ---------------------------------------------------------------- 규칙
 
+def longest_gap(sit: Situation, day: Day) -> int:
+    """지금부터 남은 일정에서 가장 긴 빈 시간(분): 이동을 빼고 아무것도 안 하는 시간."""
+    gaps, prev_end = [], sit.now
+    for i, s in enumerate(day.stops):
+        if s in sit.done:
+            continue
+        leg = day.legs[i - 1].minutes if 0 < i <= len(day.legs) else 0
+        gaps.append(_m(s.start) - prev_end - leg)
+        prev_end = _m(s.end)
+    return max(gaps, default=0)
+
+
+def rest_first(bench: Workbench, drop: list[str] | None = None) -> dict | None:
+    """근처 실내(카페 먼저, 없으면 아무 실내)에 먼저 들렀다가 원래 순서대로. 되는 첫 안."""
+    for kinds in (["카페"], None):
+        for c in bench.find_places(None, None, indoor_only=True, kinds=kinds)[:3]:
+            r = bench.make_option(drop=drop, first=c["place_id"], keep_order=True)
+            if r["ok"]:
+                r["rest_name"] = c["name"]
+                return r
+    return None
+
+
 def rule_plan(bench: Workbench, prefs: list[str] | None = None) -> list[tuple[str, str]]:
     """(option_id, 문구). 전략이 다른 안을 차례로 만들어 둔다: 순서 바꾸기 / 근처 실내로 바꾸기 /
     비 맞는 곳 빼기 / 비 안 오는 쪽 / 비 그칠 때까지 근처 실내에서 쉬기 / 다른 종류 실내.
@@ -516,7 +568,11 @@ def rule_plan(bench: Workbench, prefs: list[str] | None = None) -> list[tuple[st
         r = bench.make_option(drop=sorted(drop))
         if r["ok"]:
             names = ", ".join(s.place.name for s in sit.movable if s.id in drop)
-            add(r, f"비 맞는 {names} 빼고 여유 있게")
+            if longest_gap(sit, bench.options[r["option_id"]]) <= LONG_GAP:
+                add(r, f"비 맞는 {names} 빼고 여유 있게")
+            else:
+                # 오후가 통째로 비는 안은 쓸모가 없어서, 근처 실내(카페 먼저)에서 쉬는 시간을 붙인다
+                add(rest_first(bench, sorted(drop)), f"비 맞는 {names} 빼고 근처 실내에서 쉬었다 가기")
             break
         day = build(sit, bench.tools, [s for s in sit.movable if s.id not in drop])
         more = set() if isinstance(day, str) else {
@@ -532,17 +588,8 @@ def rule_plan(bench: Workbench, prefs: list[str] | None = None) -> list[tuple[st
     if conflicts and not sit.rainy[other] & hours:
         add(swap(other, banned), f"비 안 오는 {SIDE_NAME[other]}으로 옮기기")
     # 지금 비를 맞고 있으면: 근처 실내(카페 먼저)에 들렀다가 원래 일정대로
-    if sit.cut:
-        for kinds in (["카페"], None):
-            cands = bench.find_places(None, None, indoor_only=True, kinds=kinds)
-            for c in cands[:3]:
-                r = bench.make_option(first=c["place_id"], keep_order=True)
-                if r["ok"]:
-                    add(r, f"비 그칠 때까지 근처 {c['name']}에서 쉬었다 가기")
-                    break
-            else:
-                continue
-            break
+    if sit.cut and (r := rest_first(bench)):
+        add(r, f"비 그칠 때까지 근처 {r['rest_name']}에서 쉬었다 가기")
     if indoor:
         add(swap(None, indoor["kinds"] | banned), "다른 종류 실내로 바꾸기")
     return out
@@ -724,6 +771,20 @@ def replan_rain(req: t.ReplanIn, tools: MockToolbox, planner=None, prefs: list[s
     return t.ReplanOut(options=options)
 
 
+def with_numbers(sit: Situation, day: Day, label: str) -> str:
+    """문구 뒤에 고를 때 볼 숫자: 남은 이동 합계, 남은 일정의 빈 시간 합계(이동 뺀 쉬는 시간)."""
+    move = free = 0
+    prev_end = sit.now
+    for i, s in enumerate(day.stops):
+        if s in sit.done:
+            continue
+        leg = day.legs[i - 1].minutes if 0 < i <= len(day.legs) else 0
+        move += leg
+        free += max(0, _m(s.start) - prev_end - leg)
+        prev_end = _m(s.end)
+    return f"{label} (이동 {move}분, 여유 {free}분)"
+
+
 def take(req: t.ReplanIn, bench: Workbench, picked: list[tuple[str, str]], options: list[t.ReplanOption]) -> None:
     """만든 선택지 중 쓸 수 있는 것만 options 에 붙인다: 지난 일정·예약 그대로, 검사 오류 없음, 겹치지 않음."""
     sit = bench.sit
@@ -740,5 +801,5 @@ def take(req: t.ReplanIn, bench: Workbench, picked: list[tuple[str, str]], optio
         days = list(req.trip.days)
         days[sit.day_index] = day
         trip = req.trip.model_copy(update={"days": days})
-        options.append(t.ReplanOption(label=label, trip=trip, changed_stop_ids=_changed(sit.day, day),
+        options.append(t.ReplanOption(label=with_numbers(sit, day, label), trip=trip, changed_stop_ids=_changed(sit.day, day),
                                       violations=check(sit, day)))

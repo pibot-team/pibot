@@ -19,6 +19,7 @@
 import argparse
 import datetime as dt
 import json
+import math
 import statistics
 import sys
 import time
@@ -29,6 +30,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "eval" / "baseline"))
 
+import httpx
 import run_baseline as rb
 
 from app.agent import events, gap
@@ -39,6 +41,7 @@ from app.agent.kinds import is_meal
 from app.agent.select import rule_select
 from app.schemas import tools as t
 from app.schemas.itinerary import Day, Trip
+from app.tools.mock import MockToolbox
 
 RUNS = HERE / "runs"
 # 100만 토큰당 달러 (입력, 출력)
@@ -141,7 +144,7 @@ def overlap(a: Day, b: Day, at: dt.time) -> float:
     return len(sa & sb) / len(sa | sb) if sa | sb else 1.0
 
 
-def run(label: str, understand_mode: str, replan_mode: str) -> None:
+def run(label: str, understand_mode: str, replan_mode: str, cases_file: str = "cases.json") -> None:
     kakao = rb.KakaoTravel()
     places = rb.load_db_places()
     if places is None:
@@ -157,8 +160,14 @@ def run(label: str, understand_mode: str, replan_mode: str) -> None:
         if mode == "car" and date is not None and at is not None:
             keys.add(kakao.route_key(a, b, date, at))
             hour_keys.add((round(a.lat, 5), round(a.lng, 5), round(b.lat, 5), round(b.lng, 5), date, at.hour))
-        return real_minutes(a, b, mode, date, at)
+        try:
+            return real_minutes(a, b, mode, date, at)
+        except httpx.HTTPStatusError:
+            # 카카오 한도 초과 등: 저장 안 된 구간은 어림값(여유 1.5배)으로 이어가고 센다. 결과에 표시됨
+            misses.add((a.lat, a.lng, b.lat, b.lng))
+            return math.ceil(MockToolbox().travel_minutes(a, b, mode) * 1.5)
 
+    misses: set[tuple] = set()
     tools.travel_minutes = counted
     # 운영과 같은 시간 제한 (이해 15초, 재계획 30초)
     meters = []
@@ -169,7 +178,7 @@ def run(label: str, understand_mode: str, replan_mode: str) -> None:
     if replan_mode == "llm":
         meters.append(Meter(30))
         llm_r = rp.LLMReplanner(client=meters[-1])
-    cases = json.loads((HERE / "cases.json").read_text())
+    cases = json.loads((HERE / cases_file).read_text())
     results = []
     for c in cases:
         trip = base_trip(c["base"], tools)
@@ -241,6 +250,8 @@ def run(label: str, understand_mode: str, replan_mode: str) -> None:
         print(f"  {c['id']:<8} 이해 {got.kind:<9} 선택지 {len(opts)}개 "
               f"{[o['strategy'] for o in opts]}  {row['replan_sec']}초  구간 {row['routes']}", flush=True)
     kakao.save()
+    if misses:
+        print(f"  주의: 카카오를 못 불러 어림값을 쓴 구간 {len(misses)}개")
     RUNS.mkdir(parents=True, exist_ok=True)
     (RUNS / f"{label}.json").write_text(json.dumps(results, ensure_ascii=False, indent=1) + "\n")
     spent = cost(meters)
@@ -256,7 +267,7 @@ def pct(xs: list[float], q: float) -> float:
 
 def relabel(results: list[dict]) -> None:
     """저장된 결과에 strategy_by_names 로 다시 매긴 전략(o["strategy2"])을 붙인다."""
-    cases = {c["id"]: c for c in json.loads((HERE / "cases.json").read_text())}
+    cases = {c["id"]: c for f in HERE.glob("cases*.json") for c in json.loads(f.read_text())}
     bases: dict[str, Trip] = {}
     for r in results:
         c = cases[r["id"]]
@@ -340,8 +351,9 @@ if __name__ == "__main__":
     p.add_argument("--understand", choices=["rule", "llm"], default="rule")
     p.add_argument("--replan", choices=["rule", "llm"], default="rule")
     p.add_argument("--compare", nargs="+")
+    p.add_argument("--cases", default="cases.json", help="평가셋 파일 (cases_rain_holdout.json: 규칙 고칠 때 안 본 비 상황)")
     a = p.parse_args()
     if a.compare:
         compare(a.compare)
     else:
-        run(a.label, a.understand, a.replan)
+        run(a.label, a.understand, a.replan, a.cases)
