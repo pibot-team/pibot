@@ -1,0 +1,233 @@
+"""여행 중 재계획 평가 (P0-1). 상황 6종 × 5개 = 30개.
+
+    cd ai && python ../eval/replan/run_eval.py --label rule  --understand rule --replan rule
+    cd ai && python ../eval/replan/run_eval.py --label llm   --understand llm  --replan llm
+    cd ai && python ../eval/replan/run_eval.py --compare rule llm
+
+- 기본 일정은 규칙 플래너로 한 번 만들어 runs/base_<요청>.json 에 둔다 (없으면 만든다). 방식을 바꿔도 같은 일정
+- 채팅 이해와 재계획을 따로 잰다. 재계획은 정답 상황(cases.json)을 넣어서, 이해가 틀려도 재계획 품질은 따로 보인다
+- 재계획 방식 이름은 --replan 에 하나 더 붙이면 된다 (규칙 선택지 먼저 구조로 바꾼 뒤 같은 평가셋으로 비교)
+- 이동시간은 카카오 길찾기 (eval/baseline 과 같은 캐시), 비는 사용자가 말한 시각부터 2시간
+
+재는 것
+1. 채팅 이해: 상황 종류, 분(±5), 장소가 맞는지
+2. 선택지: 개수, 검사 오류 없는 비율, 식사가 빠진 선택지, 이동 40분 넘는 구간
+3. 전략 다양성: 선택지마다 바꾸기·빼기·밀기·마무리 중 무엇인지, 한 상황 안에서 전략이 갈리는 비율, 남은 장소가 겹치는 정도
+4. 응답 시간: 이해·재계획 각각 p50·p90·최대
+"""
+
+import argparse
+import datetime as dt
+import json
+import statistics
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "eval" / "baseline"))
+
+import run_baseline as rb
+
+from app.agent import events, gap
+from app.agent import replan as rp
+from app.agent import understand as un
+from app.agent.graph import run_planning
+from app.agent.kinds import is_meal
+from app.agent.select import rule_select
+from app.schemas import tools as t
+from app.schemas.itinerary import Day, Trip
+
+RUNS = HERE / "runs"
+REPLAN_KINDS = {"rain", "delay", "waiting", "tired", "closed"}
+MOVE_CAP = rp.MAX_MOVE_MINUTES
+
+
+def base_trip(rid: str, tools) -> Trip:
+    path = RUNS / f"base_{rid}.json"
+    if not path.exists():
+        req = next(r for r in json.loads((ROOT / "eval" / "requests.json").read_text()) if r["id"] == rid)
+        treq = t.TripRequest(**{k: v for k, v in req.items() if k not in ("id", "rain")})
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(run_planning(treq, tools, rule_select).trip.model_dump_json())
+    return Trip.model_validate_json(path.read_text())
+
+
+def where(day: Day, at: dt.time) -> t.LatLng:
+    """그 시각에 있는 곳: 이미 시작한 마지막 일정, 없으면 첫 일정"""
+    started = [s for s in day.stops if s.start <= at] or day.stops[:1]
+    p = started[-1].place
+    return t.LatLng(lat=p.lat, lng=p.lng)
+
+
+def strategy(before: Day, after: Day, at: dt.time) -> str:
+    """선택지가 무엇을 했는지. 바꾸기(새 장소) > 마무리(남은 관광 전부 뺌) > 빼기 > 밀기(시각만)"""
+    todo = [s for s in before.stops if s.start >= at]
+    old_places = {s.place.id for s in before.stops}
+    new_places = [s for s in after.stops if s.place.id not in old_places]
+    if new_places:
+        return "바꾸기"
+    kept = {s.id for s in after.stops}
+    removed = [s for s in todo if s.id not in kept]
+    left_sights = [s for s in after.stops if s.start >= at and not is_meal(s.place)]
+    if removed and not left_sights:
+        return "마무리"
+    if removed or len([s for s in after.stops if s.end > at]) < len([s for s in before.stops if s.end > at]):
+        return "빼기"
+    shifted = any(s.start != b.start for s in after.stops for b in before.stops if s.id == b.id)
+    return "밀기" if shifted else "그대로"
+
+
+def overlap(a: Day, b: Day, at: dt.time) -> float:
+    sa = {s.place.id for s in a.stops if s.start >= at}
+    sb = {s.place.id for s in b.stops if s.start >= at}
+    return len(sa & sb) / len(sa | sb) if sa | sb else 1.0
+
+
+def run(label: str, understand_mode: str, replan_mode: str) -> None:
+    kakao = rb.KakaoTravel()
+    places = rb.load_db_places()
+    if places is None:
+        sys.exit("DB 연결 안 됨")
+    tools = rb.KakaoToolbox(kakao, places=places)
+    llm_u = un.LLMUnderstander() if understand_mode == "llm" else None
+    llm_r = rp.LLMReplanner() if replan_mode == "llm" else None
+    cases = json.loads((HERE / "cases.json").read_text())
+    results = []
+    for c in cases:
+        trip = base_trip(c["base"], tools)
+        day = trip.days[c["day"]]
+        at_t = dt.time.fromisoformat(c["at"])
+        at = dt.datetime.combine(day.date, at_t)
+        loc = where(day, at_t)
+        place_id = day.stops[c["place"]].place.id if "place" in c else None
+        row = {"id": c["id"], "kind": c["kind"]}
+
+        # 1. 채팅 이해
+        t0 = time.time()
+        got = un.understand(t.UnderstandIn(message=c["message"], at=at, location=loc, trip=trip), llm_u)
+        row["understand_sec"] = round(time.time() - t0, 2)
+        ev = got.event
+        row["understand"] = {
+            "kind": got.kind, "source": got.source,
+            "kind_ok": got.kind == c["kind"],
+            "minutes_ok": "minutes" not in c or (ev is not None and ev.minutes is not None
+                                                 and abs(ev.minutes - c["minutes"]) <= 5),
+            "place_ok": place_id is None or (ev is not None and ev.place_id == place_id),
+        }
+
+        # 2. 정답 상황으로 재계획
+        event = t.TripEvent(type=c["kind"], at=at, location=loc, minutes=c.get("minutes"),
+                            place_id=place_id, message=c["message"])
+        t0 = time.time()
+        if c["kind"] == "free_time":
+            nxt = next((s for s in day.stops if s.start > at_t), None)
+            until = dt.datetime.combine(day.date, nxt.start if nxt else dt.time(19, 0))
+            out = gap.fill_gap(t.FillGapIn(location=loc, now=at, until=until, next_stop=nxt), tools)
+            row["replan_sec"] = round(time.time() - t0, 2)
+            row["suggestions"] = [s.place.name for s in out.suggestions]
+            results.append(row)
+            print(f"  {c['id']:<8} 이해 {got.kind:<9} 추천 {len(out.suggestions)}곳  {row['replan_sec']}초", flush=True)
+            continue
+        req = t.ReplanIn(trip=trip, event=event)
+        if c["kind"] == "rain":
+            out = rp.replan_rain(req, tools, llm_r)
+        else:
+            out = events.replan_event(req, tools)
+        row["replan_sec"] = round(time.time() - t0, 2)
+
+        opts = []
+        for o in out.options:
+            after = o.trip.days[c["day"]]
+            meals_before = {s.meal for s in day.stops if s.meal and s.start >= at_t}
+            meals_after = {s.meal for s in after.stops if s.meal}
+            opts.append({
+                "label": o.label,
+                "strategy": strategy(day, after, at_t),
+                "errors": sum(v.severity == "error" for v in o.violations),
+                "meal_lost": sorted(meals_before - meals_after),
+                # 바뀐 일정으로 가는 이동만 (기본 일정에 원래 있던 긴 이동은 안 셈)
+                "long_moves": sum(leg.minutes > MOVE_CAP for leg, nxt in zip(after.legs, after.stops[1:])
+                                  if nxt.place.id not in {s.place.id for s in day.stops}),
+                "stops": [f"{s.start:%H:%M} {s.place.name}" for s in after.stops if s.end > at_t],
+            })
+        pairs = [(a, b) for i, a in enumerate(out.options) for b in out.options[i + 1:]]
+        row["options"] = opts
+        row["overlap"] = (round(statistics.mean(overlap(a.trip.days[c["day"]], b.trip.days[c["day"]], at_t)
+                                                for a, b in pairs), 2) if pairs else None)
+        results.append(row)
+        print(f"  {c['id']:<8} 이해 {got.kind:<9} 선택지 {len(opts)}개 "
+              f"{[o['strategy'] for o in opts]}  {row['replan_sec']}초", flush=True)
+    kakao.save()
+    RUNS.mkdir(parents=True, exist_ok=True)
+    (RUNS / f"{label}.json").write_text(json.dumps(results, ensure_ascii=False, indent=1) + "\n")
+    report(label, results)
+
+
+def pct(xs: list[float], q: float) -> float:
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(q * len(xs)))] if xs else 0.0
+
+
+def summary(results: list[dict]) -> dict:
+    rp_rows = [r for r in results if r["kind"] in REPLAN_KINDS]
+    opts = [o for r in rp_rows for o in r["options"]]
+    multi = [r for r in rp_rows if len(r["options"]) >= 2]
+    return {
+        "이해 종류 맞음": sum(r["understand"]["kind_ok"] for r in results) / len(results),
+        "이해 분·장소 맞음": sum(r["understand"]["minutes_ok"] and r["understand"]["place_ok"]
+                           for r in results) / len(results),
+        "선택지 0개": sum(not r["options"] for r in rp_rows),
+        "선택지 2개 이상": len(multi) / len(rp_rows),
+        "선택지 평균": len(opts) / len(rp_rows),
+        "검사 오류 있는 선택지": sum(o["errors"] > 0 for o in opts),
+        "식사 빠진 선택지": sum(bool(o["meal_lost"]) for o in opts),
+        "40분 넘는 이동 있는 선택지": sum(o["long_moves"] > 0 for o in opts),
+        "전략이 갈림 (2개 이상 중)": (sum(len({o["strategy"] for o in r["options"]}) >= 2 for r in multi)
+                                / len(multi)) if multi else 0.0,
+        "남은 장소 겹침 평균": (statistics.mean(r["overlap"] for r in multi) if multi else None),
+        "전략 분포": dict(Counter(o["strategy"] for o in opts)),
+        "빈 시간 추천 0곳": sum(not r["suggestions"] for r in results if r["kind"] == "free_time"),
+        "이해 p50·p90·최대(초)": [pct([r["understand_sec"] for r in results], q) for q in (0.5, 0.9, 1.0)],
+        "재계획 p50·p90·최대(초)": [pct([r["replan_sec"] for r in results], q) for q in (0.5, 0.9, 1.0)],
+    }
+
+
+def report(label: str, results: list[dict]) -> None:
+    print(f"\n[{label}]")
+    for k, v in summary(results).items():
+        print(f"  {k}: {round(v, 3) if isinstance(v, float) else v}")
+    by_kind = Counter()
+    for r in results:
+        by_kind[r["kind"]] += r["understand"]["kind_ok"]
+    print("  상황별 이해 맞음:", dict(by_kind))
+    for r in results:
+        if not r["understand"]["kind_ok"]:
+            print(f"    이해 틀림 {r['id']}: {r['understand']['kind']}")
+
+
+def compare(labels: list[str]) -> None:
+    rows = {lb: summary(json.loads((RUNS / f"{lb}.json").read_text())) for lb in labels}
+    keys = list(next(iter(rows.values())))
+    print(f"{'':28}" + "".join(f"{lb:>18}" for lb in labels))
+    for k in keys:
+        cells = []
+        for lb in labels:
+            v = rows[lb][k]
+            cells.append(f"{v:.2f}" if isinstance(v, float) else str(v))
+        print(f"{k:<26}" + "".join(f"{c:>18}" for c in cells))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--label", default="rule")
+    p.add_argument("--understand", choices=["rule", "llm"], default="rule")
+    p.add_argument("--replan", choices=["rule", "llm"], default="rule")
+    p.add_argument("--compare", nargs="+")
+    a = p.parse_args()
+    if a.compare:
+        compare(a.compare)
+    else:
+        run(a.label, a.understand, a.replan)
