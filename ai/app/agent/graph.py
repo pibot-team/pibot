@@ -78,15 +78,19 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
                          max_replan: int = MAX_REPLAN, rounds: list | None = None):
     """rounds 에 리스트를 넘기면 검사할 때마다 (trip, violations) 를 쌓는다. 평가용"""
     places = tools.all_places()
+    by_id = {p.id: p for p in places}
 
     def candidates(req, area, used, excluded, meal, free_only=False, rainy=False):
         """취향 점수 순. 점수가 같으면 비 올 때 실내 먼저, 영업시간 아는 곳 먼저."""
         query = " ".join(req.preferences)
         hits = search_places(t.SearchPlacesIn(query=query, limit=len(places)), places).hits
+        # 다른 날에 이미 넣은 곳과 이름이 같은 곳도 뺀다 (같은 가게가 두 번 들어간 데이터)
+        used_names = {by_id[i].name.replace(" ", "") for i in used if i in by_id}
         hits = [
             h for h in hits
             if area_of(h.place) == area
             and h.place.id not in used | excluded
+            and h.place.name.replace(" ", "") not in used_names
             and is_meal(h.place) == meal
             and not on_chuja(h.place)
             and not (free_only and h.place.fee)

@@ -122,3 +122,17 @@ def test_llm_error_in_order_mode_keeps_lunch():
     for day in out.trip.days:
         meals = [s for s in day.stops if is_meal(s.place)]
         assert meals and dt.time(11) <= meals[0].start <= dt.time(14, 30), day.date
+
+
+def test_same_name_meal_not_picked_twice():
+    # 같은 가게가 데이터에 두 번 들어간 경우 (이름 같고 id 다름). 점심·저녁에 같은 곳이 나오면 안 된다
+    from app.agent.select import DayAsk
+    from app.schemas.itinerary import Place
+
+    a = Place(id="m1", name="해오름", lat=33.461, lng=126.933, category="음식점")
+    b = Place(id="m2", name="해오름", lat=33.464, lng=126.931, category="음식점")
+    c = Place(id="m3", name="표선 해녀의집", lat=33.33, lng=126.84, category="음식점")
+    ask = DayAsk(date=START, area="east", need_sights=0, need_meal=True, keep=[], sights=[],
+                 meals=[a, b, c], need_dinner=True, dinners=[a, b, c])
+    picked = rule_select(req(), [ask])[START]
+    assert [p.id for p in picked] == ["m1", "m3"]
