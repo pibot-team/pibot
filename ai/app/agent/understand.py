@@ -283,6 +283,10 @@ def prompt(req: t.UnderstandIn) -> str:
     return "\n".join(lines)
 
 
+# 형식이 틀린 답일 때 묻는 횟수 (처음 포함)
+FORMAT_TRIES = 2
+
+
 class LLMUnderstander:
     def __init__(self, model: str = "claude-haiku-5-5", client=None):
         self.model = model
@@ -298,8 +302,20 @@ class LLMUnderstander:
         return self.client
 
     def __call__(self, req: t.UnderstandIn) -> _Read:
+        # 답 형식이 틀리면(잘리거나 목록에 없는 값) 한 번만 다시 묻는다. 시간 초과는 다시 안 묻고 규칙으로
+        for attempt in range(FORMAT_TRIES):
+            try:
+                return self._once(req)
+            except ValueError:  # pydantic ValidationError 도 여기
+                if attempt == FORMAT_TRIES - 1:
+                    raise
+                log.info("채팅 이해 형식 틀림, 한 번 더")
+        raise AssertionError
+
+    def _once(self, req: t.UnderstandIn) -> _Read:
+        # 생각(adaptive thinking)도 max_tokens 에서 나가서 300 이면 답이 잘릴 때가 있었다
         res = self._client().messages.parse(
-            model=self.model, max_tokens=300, system=INSTRUCTIONS,
+            model=self.model, max_tokens=1000, system=INSTRUCTIONS,
             messages=[{"role": "user", "content": prompt(req)}],
             output_format=_Read,
         )

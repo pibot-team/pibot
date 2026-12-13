@@ -7,11 +7,12 @@
 - 이미 시작한 일정과 예약(fixed) 일정은 바꾸지 않는다. 검사 오류가 있는 선택지는 버린다
 """
 
+import dataclasses
 import datetime as dt
 import itertools
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.agent.kinds import is_meal, kind, on_chuja
 from app.agent.order import DINNER_FROM as DINNER_AT
@@ -39,6 +40,10 @@ REPORTED_RAIN_HOURS = 2
 MAX_OPTIONS = 3
 # 이보다 많으면 순서를 다 해보지 않는다
 MAX_PERMUTE = 6
+# 순서 후보 중 실제 이동시간으로 다시 보는 개수
+REAL_ORDERS = 4
+# 비 맞는 곳을 뺄 때 앞당겨져 새로 비 맞는 곳을 더 빼 보는 횟수
+DROP_ROUNDS = 3
 NEARBY_LIMIT = 8
 # "근처"로 찾을 때 이 거리 안에서만
 NEAR_KM = 15
@@ -89,6 +94,8 @@ class Situation:
     cut: Stop | None = None
     # 선택지를 보고 다시 짜 달라고 한 것
     wish: t.ReplanWish | None = None
+    # 지금 일정을 일찍 끝내서 앞당겨지면 비 시간에 들어가는 일정
+    pulled_into_rain: set[str] = field(default_factory=set)
 
     @property
     def avoid(self) -> set[str]:
@@ -175,8 +182,50 @@ def to_replace(sit: Situation) -> list[Stop]:
 
 
 def rain_conflicts(sit: Situation) -> list[Stop]:
-    ids = {v.stop_id for v in errors(sit, sit.day) if v.type == "rain_outdoor"}
+    ids = {v.stop_id for v in errors(sit, sit.day) if v.type == "rain_outdoor"} | sit.pulled_into_rain
     return [s for s in sit.movable if s.id in ids]
+
+
+def with_pulled(sit: Situation, tools: MockToolbox) -> Situation:
+    """지금 일정을 일찍 끝내면 뒤 일정이 앞당겨진다. 그때 비 시간에 들어가는 실외 일정도 바꿀 대상."""
+    if not sit.cut:
+        return sit
+    day = build(sit, tools, list(sit.movable))
+    if isinstance(day, str):
+        return sit
+    ids = {v.stop_id for v in errors(sit, day) if v.type == "rain_outdoor"}
+    return dataclasses.replace(sit, pulled_into_rain=ids)
+
+
+class OneRequest:
+    """재계획 한 번 동안 같은 구간은 출발 시각이 달라도 한 번만 묻는다.
+    순서를 여러 개 맞춰 보면 같은 구간을 시각만 바꿔 계속 부르게 돼서 카카오 호출이 수백 번까지 늘었다."""
+
+    def __init__(self, tools: MockToolbox):
+        self._tools = tools
+        self._memo: dict[tuple, int] = {}
+
+    def __getattr__(self, name):
+        return getattr(self._tools, name)
+
+    def travel_minutes(self, a, b, mode="car", date: dt.date | None = None, at: dt.time | None = None) -> int:
+        key = (round(a.lat, 5), round(a.lng, 5), round(b.lat, 5), round(b.lng, 5), mode)
+        if key not in self._memo:
+            self._memo[key] = self._tools.travel_minutes(a, b, mode, date, at)
+        return self._memo[key]
+
+
+class _Rough:
+    """길찾기 없이 직선거리로 어림하는 이동시간. 순서 후보를 거를 때만 쓴다."""
+
+    def __init__(self, tools: MockToolbox):
+        self._tools = tools
+
+    def __getattr__(self, name):
+        return getattr(self._tools, name)
+
+    def travel_minutes(self, a, b, mode="car", date=None, at=None) -> int:
+        return _estimate_minutes(haversine_km(t.LatLng(lat=a.lat, lng=a.lng), t.LatLng(lat=b.lat, lng=b.lng)), mode)
 
 
 # ---------------------------------------------------------------- 배치
@@ -288,8 +337,18 @@ def build(sit: Situation, tools: MockToolbox, order: list[Stop | Place],
 
 def best_order(sit: Situation, tools: MockToolbox, items: list[Stop | Place],
                roles: dict[str, str] | None = None) -> Day | str:
-    """오류 없는 순서 중 이동이 가장 짧은 것. 원래 순서를 먼저 본다."""
-    orders = itertools.permutations(items) if len(items) <= MAX_PERMUTE else [items]
+    """오류 없는 순서 중 이동이 가장 짧은 것. 원래 순서를 먼저 본다.
+    순서가 많으면 직선거리 어림으로 먼저 걸러서 이동이 짧은 몇 개만 실제 이동시간으로 본다."""
+    orders = list(itertools.permutations(items)) if len(items) <= MAX_PERMUTE else [tuple(items)]
+    if len(orders) > REAL_ORDERS:
+        rough = _Rough(tools)
+        ranked = []
+        for i, order in enumerate(orders):
+            day = build(sit, rough, list(order), roles)
+            if not isinstance(day, str) and not errors(sit, day):
+                ranked.append((sum(leg.minutes for leg in day.legs), i, order))
+        ranked.sort()
+        orders = [o for _, _, o in ranked[:REAL_ORDERS]] or orders[:REAL_ORDERS]
     best, best_travel, reason = None, None, "남은 일정이 없음"
     for order in orders:
         day = build(sit, tools, list(order), roles)
@@ -358,7 +417,7 @@ class Workbench:
                 for km, p in out[:NEARBY_LIMIT]]
 
     def make_option(self, replace: dict[str, str] | None = None, drop: list[str] | None = None,
-                    keep_order: bool = False) -> dict:
+                    keep_order: bool = False, first: str | None = None) -> dict:
         """남은 일정에서 replace(stop_id -> place_id)대로 바꾸고 drop 은 빼고 순서를 다시 짠다. 둘 다 비면 순서만.
         keep_order 면 원래 순서 그대로 시각만 다시 붙인다 ("다음 곳 대신 쉬기", "기다렸다 들어가기")."""
         replace = replace or {}
@@ -373,6 +432,11 @@ class Workbench:
         if bad := drop - set(movable):
             return {"ok": False, "reason": f"{min(bad)}: 뺄 수 없는 일정 (지났거나 예약)"}
         items = [by_id[replace[s.id]] if s.id in replace else s for s in self.sit.movable if s.id not in drop]
+        # first: 지금 바로 들를 곳을 맨 앞에 끼운다 ("비 그칠 때까지 근처 카페")
+        if first:
+            if first not in by_id:
+                return {"ok": False, "reason": f"{first}: 없는 장소"}
+            items.insert(0, by_id[first])
         # 식당 자리에 새로 넣는 식당은 원래 식사(점심·저녁)를 물려받는다
         roles = {pid: role for sid, pid in replace.items()
                  if (role := _meal(movable[sid], False))}
@@ -384,7 +448,7 @@ class Workbench:
             day = best_order(self.sit, self.tools, items, roles)
         if isinstance(day, str):
             return {"ok": False, "reason": day}
-        new_ids = set(replace.values())
+        new_ids = set(replace.values()) | ({first} if first else set())
         cap = self.sit.max_move
         for j, s in enumerate(day.stops):
             if j and s.place.id in new_ids and day.legs[j - 1].minutes > cap:
@@ -402,20 +466,21 @@ class Workbench:
 # ---------------------------------------------------------------- 규칙
 
 def rule_plan(bench: Workbench, prefs: list[str] | None = None) -> list[tuple[str, str]]:
-    """(option_id, 문구). 순서 바꾸기 / 근처 실내 / 비 안 오는 쪽. 취향은 아직 안 본다."""
+    """(option_id, 문구). 전략이 다른 안을 차례로 만들어 둔다: 순서 바꾸기 / 근처 실내로 바꾸기 /
+    비 맞는 곳 빼기 / 비 안 오는 쪽 / 비 그칠 때까지 근처 실내에서 쉬기 / 다른 종류 실내.
+    take() 가 앞에서부터 쓸 수 있는 3개를 고르니, 전략이 다른 것을 앞에 둔다. 취향은 아직 안 본다."""
     sit = bench.sit
     out = []
     conflicts = to_replace(sit)
-    r = bench.make_option({})
-    if r["ok"]:
-        label = "비 오는 동안 실내부터 가도록 순서 바꾸기" if conflicts else "지금 나와서 다음 일정으로"
-        out.append((r["option_id"], label))
+    by_id = {p.id: p for p in bench.tools.all_places()}
 
     def swap(side: str | None, avoid: set[str] = frozenset(), kinds: list[str] | None = None) -> dict | None:
         # avoid: 이미 낸 안에 쓴 분류. 두 번째 실내 안은 다른 종류로
         cands = {c.id: [x["place_id"] for x in bench.find_places(c.id, side, indoor_only=side is None, kinds=kinds)
                         if x["category"] not in avoid]
                  for c in conflicts}
+        if not cands:
+            return None
         for k in range(NEARBY_LIMIT):
             pick, taken = {}, set()
             for sid, ids in cands.items():
@@ -430,26 +495,56 @@ def rule_plan(bench: Workbench, prefs: list[str] | None = None) -> list[tuple[st
                 return r
         return None
 
-    by_id = {p.id: p for p in bench.tools.all_places()}
+    def add(r: dict | None, label: str) -> None:
+        if r and r["ok"]:
+            out.append((r["option_id"], label))
+
     # "박물관 말고 카페" -> 원하는 종류 안을 맨 앞에, 다른 안에도 뺀 곳과 같은 종류(박물관)는 다시 안 넣는다
     banned: set[str] = set()
     if sit.wish and sit.wish.want_kinds:
         want = list(sit.wish.want_kinds)
         banned = {kind(by_id[i]) for i in sit.avoid if i in by_id} - set(want)
-        if w := swap(None, kinds=want):
-            out.insert(0, (w["option_id"], "·".join(KIND_NAME.get(k, k) for k in want) + " 쪽으로 바꾸기"))
-    indoor = swap(None, banned)
-    if indoor:
-        out.append((indoor["option_id"], "비 맞는 곳을 근처 실내로 바꾸기"))
+        add(swap(None, kinds=want), "·".join(KIND_NAME.get(k, k) for k in want) + " 쪽으로 바꾸기")
+    # 순서만 바꿔서 되면 가장 덜 바뀌는 안이라 맨 앞
+    add(bench.make_option({}), "비 오는 동안 실내부터 가도록 순서 바꾸기" if conflicts else "지금 나와서 다음 일정으로")
+    indoor = swap(None, banned) if conflicts else None
+    add(indoor, "비 맞는 곳을 근처 실내로 바꾸기")
+    # 비 맞는 실외를 빼고 남은 일정만 (예약·식사는 그대로)
+    # 빼면 뒤 일정이 앞당겨져 또 비 시간에 들어갈 수 있어서, 그런 실외도 같이 뺀다 (몇 번까지)
+    drop = {c.id for c in conflicts if not is_meal(c.place)}
+    for _ in range(DROP_ROUNDS if drop else 0):
+        r = bench.make_option(drop=sorted(drop))
+        if r["ok"]:
+            names = ", ".join(s.place.name for s in sit.movable if s.id in drop)
+            add(r, f"비 맞는 {names} 빼고 여유 있게")
+            break
+        day = build(sit, bench.tools, [s for s in sit.movable if s.id not in drop])
+        more = set() if isinstance(day, str) else {
+            v.stop_id for v in errors(sit, day) if v.type == "rain_outdoor"} - drop
+        more = {s.id for s in sit.movable if s.id in more and not is_meal(s.place)}
+        if not more:
+            break
+        drop |= more
     here = side_of(sit.origin)
     other = "east" if here == "west" else "west"
     # 비 맞는 시간에 저쪽은 비가 안 올 때만
     hours = {h for c in conflicts for h in range(c.start.hour, max(c.end.hour, c.start.hour + 1))}
-    if not sit.rainy[other] & hours and (r := swap(other, banned)):
-        out.append((r["option_id"], f"비 안 오는 {SIDE_NAME[other]}으로 옮기기"))
-    # 비 안 오는 쪽이 멀어서 빠지면 선택지가 하나뿐이라, 종류가 다른 근처 실내로 한 안 더
-    if indoor and len(out) < MAX_OPTIONS and (r := swap(None, indoor["kinds"] | banned)):
-        out.append((r["option_id"], "다른 종류 실내로 바꾸기"))
+    if conflicts and not sit.rainy[other] & hours:
+        add(swap(other, banned), f"비 안 오는 {SIDE_NAME[other]}으로 옮기기")
+    # 지금 비를 맞고 있으면: 근처 실내(카페 먼저)에 들렀다가 원래 일정대로
+    if sit.cut:
+        for kinds in (["카페"], None):
+            cands = bench.find_places(None, None, indoor_only=True, kinds=kinds)
+            for c in cands[:3]:
+                r = bench.make_option(first=c["place_id"], keep_order=True)
+                if r["ok"]:
+                    add(r, f"비 그칠 때까지 근처 {c['name']}에서 쉬었다 가기")
+                    break
+            else:
+                continue
+            break
+    if indoor:
+        add(swap(None, indoor["kinds"] | banned), "다른 종류 실내로 바꾸기")
     return out
 
 
@@ -613,8 +708,12 @@ def _keeps_frozen(sit: Situation, day: Day) -> bool:
 
 
 def replan_rain(req: t.ReplanIn, tools: MockToolbox, planner=None, prefs: list[str] | None = None) -> t.ReplanOut:
+    tools = OneRequest(tools)
     sit = situation(req, tools)
-    if sit is None or not (to_replace(sit) or sit.cut):
+    if sit is None:
+        return t.ReplanOut(options=[])
+    sit = with_pulled(sit, tools)
+    if not (to_replace(sit) or sit.cut):
         return t.ReplanOut(options=[])
     bench = Workbench(sit, tools)
     options: list[t.ReplanOption] = []

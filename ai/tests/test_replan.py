@@ -246,3 +246,43 @@ def test_make_option_rejects_far_move(trip):
     bench = replan.Workbench(replan.situation(rain_req(trip), tools), tools)
     r = bench.make_option({"jeju-013": far.id})
     assert r["ok"] is False and "40분 넘음" in r["reason"]
+
+
+def test_same_route_asked_once_per_request():
+    # 순서를 여러 개 맞춰 봐도 같은 구간은 출발 시각이 달라도 한 번만 묻는다
+    calls = []
+
+    class Counting(MockToolbox):
+        def travel_minutes(self, a, b, mode="car", date=None, at=None):
+            calls.append(at)
+            return super().travel_minutes(a, b, mode)
+
+    tools = replan.OneRequest(Counting())
+    a, b = t.LatLng(lat=33.4, lng=126.3), t.LatLng(lat=33.5, lng=126.5)
+    first = tools.travel_minutes(a, b, "car", dt.date(2026, 11, 3), dt.time(10))
+    again = tools.travel_minutes(a, b, "car", dt.date(2026, 11, 3), dt.time(15))
+    assert first == again and len(calls) == 1
+    assert tools.all_places() == Counting().all_places()
+
+
+def test_rain_options_use_different_strategies(trip):
+    # 바꾸기만 세 개가 아니라: 근처 실내 / 비 맞는 곳 빼기 / 다른 종류 실내
+    out = replan.replan_rain(rain_req(trip), wet({"west": {13, 14}}))
+    labels = [o.label for o in out.options]
+    assert labels[0] == "비 맞는 곳을 근처 실내로 바꾸기"
+    assert any("빼고" in x for x in labels)
+    dropped = next(o for o in out.options if "빼고" in o.label)
+    names = {s.place.name for s in stops(dropped)}
+    assert "협재해수욕장" not in names and "새별오름" not in names
+
+
+def test_rain_now_offers_waiting_it_out_indoors(trip):
+    # 실외(협재)에 있는데 지금 비 -> 근처 실내에 들렀다가 원래 일정대로 가는 안도 있다
+    hyeopjae = next(s for s in trip.days[0].stops if s.place.name == "협재해수욕장")
+    at = dt.datetime.combine(trip.days[0].date, hyeopjae.start) + dt.timedelta(minutes=10)
+    here = t.LatLng(lat=hyeopjae.place.lat, lng=hyeopjae.place.lng)
+    out = replan.replan_rain(rain_req(trip, at=at, where=here), wet({"west": {at.hour}}))
+    rest = [o for o in out.options if "쉬었다 가기" in o.label]
+    assert rest
+    later = [s for s in stops(rest[0]) if s.start >= at.time()]
+    assert later[0].place.indoor == "indoor"

@@ -28,8 +28,10 @@ def options(trip):
     tools = MockToolbox(rain={"west": {13, 14}}, places=(*load_places(), GALLERY))
     event = t.TripEvent(type="rain", at=AT, location=WEST)
     out = replan.replan_rain(t.ReplanIn(trip=trip, event=event), tools).options
-    assert [o.label for o in out] == ["비 맞는 곳을 근처 실내로 바꾸기", "다른 종류 실내로 바꾸기"]
-    return out
+    assert [o.label for o in out] == ["비 맞는 곳을 근처 실내로 바꾸기", "비 맞는 협재해수욕장, 새별오름 빼고 여유 있게",
+                                      "다른 종류 실내로 바꾸기"]
+    # 여기선 고르는 말 이해만 본다. 바꾸는 안 두 개(카페, 전시관)만 보여 준 것으로
+    return [out[0], out[2]]
 
 
 def ask(message, trip=None, options=(), llm=None, at=AT, history=()):
@@ -251,3 +253,20 @@ def test_short_yes_only_when_short():
         assert SHORT_YES.match(yes), yes
     for no in ["오늘 날씨 좋다", "여기 경치 좋네", "콜라 마시고 싶다"]:
         assert not SHORT_YES.match(no) and not YES.search(no), no
+
+
+def test_llm_format_error_retried_once(trip):
+    # 형식이 틀린 답(목록에 없는 값 등)은 한 번 더 묻고, 그래도 틀리면 규칙으로
+    class Flaky(_Client):
+        def parse(self, **kw):
+            self.calls.append(kw)
+            if len(self.calls) == 1:
+                raise ValueError("잘린 답")
+            return type("R", (), {"parsed_output": self.read})()
+
+    client = Flaky(_Read(kind="tired"))
+    out = ask("힘들어", trip, llm=LLMUnderstander(client=client))
+    assert out.kind == "tired" and out.source == "llm" and len(client.calls) == 2
+    always = _Client(error=ValueError("잘린 답"))
+    out = ask("피곤해", trip, llm=LLMUnderstander(client=always))
+    assert out.source == "rule" and len(always.calls) == 2
