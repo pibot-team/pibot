@@ -11,7 +11,6 @@ from app.agent.replan import (
     KIND_NAME,
     MAX_OPTIONS,
     NEARBY_LIMIT,
-    OneRequest,
     Situation,
     Workbench,
     _m,
@@ -82,17 +81,20 @@ def _swap(bench: Workbench, stop: Stop, label, kinds=None, near: bool = True, sk
 
 # ---------------------------------------------------------------- 상황별
 
-def late(sit: Situation, tools: MockToolbox, minutes: int, at: int) -> list[tuple[Workbench, list]]:
-    """늦음: 뒤 일정을 밀기 / 한 곳 빼고 원래 시간대로."""
+def late_situation(sit: Situation, minutes: int, at: int) -> Situation:
     cur = sit.done[-1] if sit.done and _m(sit.done[-1].end) > at else None
     if cur and not cur.fixed:
         # 지금 있는 곳에서 늦어짐 -> 거기서 더 있다 나온다
         longer = cur.model_copy(update={"end": _t(_m(cur.end) + minutes)})
         done = sit.done[:-1] + [longer]
-        sit = dataclasses.replace(sit, done=done, now=max(sit.now, _m(longer.end)))
-    else:
-        # 길에서 늦어짐
-        sit = dataclasses.replace(sit, now=sit.now + minutes)
+        return dataclasses.replace(sit, done=done, now=max(sit.now, _m(longer.end)))
+    # 길에서 늦어짐
+    return dataclasses.replace(sit, now=sit.now + minutes)
+
+
+def late(sit: Situation, tools: MockToolbox, minutes: int, at: int) -> list[tuple[Workbench, list]]:
+    """늦음: 뒤 일정을 밀기 / 한 곳 빼고 원래 시간대로."""
+    sit = late_situation(sit, minutes, at)
     bench = _bench(sit, tools)
     picked = _offer(bench, f"뒤 일정 {minutes}분씩 밀기", keep_order=True)
     original_end = _m(sit.day.stops[-1].end) if sit.day.stops else 0
@@ -172,12 +174,12 @@ def closed(sit: Situation, tools: MockToolbox, at: int, place_id: str | None) ->
 
 # ---------------------------------------------------------------- 진입
 
-def replan_event(req: t.ReplanIn, tools: MockToolbox) -> t.ReplanOut:
-    tools = OneRequest(tools)
+def replan_event(req: t.ReplanIn, tools: MockToolbox, squeeze: bool = False) -> t.ReplanOut:
     ev = req.event
     sit = situation(req, tools)
     if sit is None:
         return t.ReplanOut(options=[])
+    sit = dataclasses.replace(sit, squeeze=squeeze)
     at = _m(ev.at.time())
     minutes = ev.minutes or DEFAULT_MINUTES
     if ev.type == "delay":

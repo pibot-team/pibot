@@ -41,12 +41,12 @@ def test_plan_trip():
 
 
 def test_replan_rain():
-    # 실외 일정이 없으면 바꿀 게 없어서 선택지 0개
+    # 실외 일정이 없으면 바꿀 게 없다: 정상 응답 "영향 없음"
     req = {"trip": TRIP, "event": {"type": "rain", "at": "2026-11-03T09:00:00",
                                    "location": {"lat": 33.4, "lng": 126.3}}}
     res = client.post("/agent/replan", json=req)
     assert res.status_code == 200
-    assert res.json() == {"options": []}
+    assert res.json() == {"options": [], "status": "no_change", "message": "지금 일정은 영향 없어요"}
 
 
 def test_replan_waiting_gives_options():

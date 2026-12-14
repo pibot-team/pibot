@@ -38,3 +38,7 @@ eval/rag/runs/
 eval/indoor/runs/
 eval/baseline/runs/
 eval/replan/runs/
+.kakao_budget.json
+.kakao_budget.tmp
+.ferry_requests.json
+.ferry_requests.tmp

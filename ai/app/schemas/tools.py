@@ -226,6 +226,9 @@ class ReplanOption(BaseModel):
 class ReplanOut(BaseModel):
     # 2~3개. 사용자가 고른다.
     options: list[ReplanOption]
+    # options: 선택지를 냈다 (1개 이상) / no_change: 이 상황이 남은 일정에 영향 없음 (options 는 빈 목록, message 를 보여 준다)
+    status: Literal["options", "no_change"] = "options"
+    message: str | None = None
 
 
 class ChatTurn(BaseModel):

@@ -27,6 +27,22 @@
         "operationId": "plan_trip",
         "parameters": [
           {
+            "name": "x-user-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          },
+          {
             "name": "x-internal-key",
             "in": "header",
             "required": false,
@@ -138,6 +154,22 @@
         "summary": "여행 중 상황에 맞춰 남은 일정을 다시 짠다 (선택지 2~3개)",
         "operationId": "replan",
         "parameters": [
+          {
+            "name": "x-user-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          },
           {
             "name": "x-internal-key",
             "in": "header",
@@ -848,6 +880,11 @@
             ],
             "title": "Source"
           },
+          "access_check": {
+            "type": "boolean",
+            "title": "Access Check",
+            "default": false
+          },
           "image_url": {
             "anyOf": [
               {
@@ -980,6 +1017,26 @@
             },
             "type": "array",
             "title": "Options"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "options",
+              "no_change"
+            ],
+            "title": "Status",
+            "default": "options"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
           }
         },
         "type": "object",

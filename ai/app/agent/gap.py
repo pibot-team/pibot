@@ -2,7 +2,7 @@
 
 import datetime as dt
 
-from app.agent.kinds import is_meal, on_chuja
+from app.agent.kinds import is_meal, new_pick_ok
 from app.agent.rain import RAIN_ORDER, rain_warning
 from app.agent.search import is_open, warnings_for
 from app.schemas import tools as t
@@ -27,7 +27,7 @@ def fill_gap(req: t.FillGapIn, tools: MockToolbox) -> t.FillGapOut:
 
     scored = []
     for place in tools.all_places():
-        if place.id in exclude or is_meal(place) or on_chuja(place):
+        if place.id in exclude or is_meal(place) or not new_pick_ok(place):
             continue
         if raining and place.indoor == "outdoor":
             continue

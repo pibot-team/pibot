@@ -31,8 +31,9 @@ internal = [Depends(check_internal_key)]
 
 @app.post("/agent/plan-trip", response_model=t.PlanTripOut, dependencies=internal,
           summary="조건으로 일정을 만든다", operation_id="plan_trip")
-def plan_trip(req: t.TripRequest):
-    return entry.plan_trip(req)
+def plan_trip(req: t.TripRequest, x_user_id: str | None = Header(default=None)):
+    # X-User-Id: 카카오 길찾기 사용자당 하루 상한용 (없으면 상한 없이 전체 예산만)
+    return entry.plan_trip(req, user=x_user_id)
 
 
 @app.post("/agent/understand", response_model=t.UnderstandOut, dependencies=internal,
@@ -43,8 +44,8 @@ def understand(req: t.UnderstandIn):
 
 @app.post("/agent/replan", response_model=t.ReplanOut, dependencies=internal,
           summary="여행 중 상황에 맞춰 남은 일정을 다시 짠다 (선택지 2~3개)", operation_id="replan")
-def replan(req: t.ReplanIn):
-    return entry.replan(req)
+def replan(req: t.ReplanIn, x_user_id: str | None = Header(default=None)):
+    return entry.replan(req, user=x_user_id)
 
 
 @app.post("/agent/fill-gap", response_model=t.FillGapOut, dependencies=internal,

@@ -9,7 +9,7 @@
 - 에이전트도 샘플 30곳이 아니라 DB 장소로 돌린다
 - 채점은 둘 다 같은 함수: 확인된 장소만 검사
 - 이동시간: --travel kakao 면 카카오모빌리티 미래 길찾기 (같은 요일·시각, 주차 5분 더함), 아니면 가짜 도구
-  에이전트는 일정을 짤 때도 같은 이동시간을 쓴다 (채점 때와 출발 시각·캐시가 같아서 값이 같다)
+  에이전트는 일정을 짤 때도 카카오 이동시간을 쓴다 (저장 안 함. 같은 구간도 다시 묻는다)
 - 애매한 이름 매칭은 사람이 본 match_review.csv 를 따른다
 """
 
@@ -197,7 +197,10 @@ KAKAO_FUTURE = "https://apis-navi.kakaomobility.com/v1/future/directions"
 
 
 class KakaoTravel:
-    """카카오모빌리티 미래 길찾기. 여행 날짜가 지났으니 다가오는 같은 요일·시각으로 묻는다. runs/kakao_cache.json 에 저장."""
+    """카카오모빌리티 미래 길찾기. 여행 날짜가 지났으니 다가오는 같은 요일·시각으로 묻는다.
+
+    카카오 정책상 응답값을 저장하지 않는다 (12/13 디스크 캐시 지움). 부를 때마다 묻고, 평가 하루 예산을 넘으면 멈춘다.
+    후보 구간을 전부 카카오로 재는 이 평가는 호출이 많아서, 새 구조(어림으로 짜고 최종 구간만 확인)로 다시 짜야 한다."""
 
     def __init__(self):
         from dotenv import dotenv_values
@@ -205,8 +208,12 @@ class KakaoTravel:
         self.key = dotenv_values(ROOT / ".env").get("KAKAO_REST_API_KEY") or ""
         if not self.key:
             sys.exit(".env 에 KAKAO_REST_API_KEY 가 없음")
-        self.path = RUNS / "kakao_cache.json"
-        self.cache = json.loads(self.path.read_text()) if self.path.exists() else {}
+        # 실패 판정(failed)에만 쓰는 이번 실행 기록. 디스크에 안 남긴다
+        self.cache: dict[str, int | None] = {}
+        from app.tools.budget import default_budget
+
+        self.budget = default_budget()
+        self.budget.env = "eval"
         self.calls = 0
         # 도로를 못 찾은 구간은 가짜 도구 값으로 대신한다 (failed 로 센다)
         self.mock = MockToolbox()
@@ -230,8 +237,11 @@ class KakaoTravel:
     def minutes(self, a, b, date: dt.date, at: dt.time) -> int:
         dep = self.departure(date, at)
         key = self.route_key(a, b, date, at)
-        if key not in self.cache:
+        if True:
             import httpx
+
+            if not self.budget.take():
+                sys.exit(f"카카오 평가 예산 상한 (남은 {self.budget.remaining()}). 멈춤")
 
             for attempt in range(3):  # 가끔 응답이 늦다
                 try:
@@ -241,7 +251,6 @@ class KakaoTravel:
                     break
                 except httpx.TransportError:
                     if attempt == 2:
-                        self.save()
                         raise
             res.raise_for_status()
             route = res.json()["routes"][0]
@@ -249,15 +258,13 @@ class KakaoTravel:
             self.cache[key] = route["summary"]["duration"] if route["result_code"] == 0 else (
                 0 if route["result_code"] == 104 else None)
             self.calls += 1
-            if self.calls % 50 == 0:
-                self.save()
         sec = self.cache[key]
         if sec is None:
             return self.mock.travel_minutes(a, b)
         return math.ceil(sec / 60) + (PARKING_MINUTES if sec else 0)
 
     def save(self):
-        self.path.write_text(json.dumps(self.cache, ensure_ascii=False))
+        """예전엔 디스크에 저장했다. 카카오 정책상 이제 저장하지 않는다."""
 
 
 class KakaoToolbox(MockToolbox):

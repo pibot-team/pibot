@@ -12,11 +12,9 @@ import datetime as dt
 import itertools
 import json
 import logging
-import math
-import time
 from dataclasses import dataclass, field
 
-from app.agent.kinds import is_meal, kind, on_chuja
+from app.agent.kinds import is_meal, kind, new_pick_ok
 from app.agent.order import DINNER_FROM as DINNER_AT
 from app.agent.rain import rain_warning
 from app.agent.validator import DINNER_FROM, DINNER_TO, LUNCH_FROM, LUNCH_TO, check_day
@@ -44,12 +42,6 @@ MAX_OPTIONS = 3
 MAX_PERMUTE = 6
 # 순서 후보 중 실제 이동시간으로 다시 보는 개수
 REAL_ORDERS = 4
-# 재계획 한 번에 길찾기에 쓰는 시간 상한(초). 넘으면 어림값으로 (카카오 한 번 시간 제한 3초가 더해질 수 있음)
-REQUEST_BUDGET_SEC = 6
-# 카카오가 이만큼 실패하면 (한도 초과 등) 남은 구간은 어림값으로
-FAIL_LIMIT = 2
-# 어림값에 얹는 여유. 저장해 둔 카카오 9,307구간에서 실제(주차 포함)/어림의 95%가 1.5배 안이었다
-ROUGH_MARGIN = 1.5
 # 빼는 안을 냈을 때 이보다 긴 빈 시간이 생기면 그대로는 안 내고 쉬는 곳을 끼운다(분)
 LONG_GAP = 120
 # 비 맞는 곳을 뺄 때 앞당겨져 새로 비 맞는 곳을 더 빼 보는 횟수
@@ -71,6 +63,11 @@ SKIP_TAGS = {"캠핑", "야영장", "반려동물병원", "애견미용실", "�
 RAIN_TAGS = {"실내관광지", "비.눈", "박물관", "미술/박물관", "미술관", "전시", "실내"}
 MAX_TURNS = 8
 SIDE_NAME = {"west": "서쪽", "east": "동쪽"}
+# 대체 사다리에서 관광지 머무는 시간의 최소(분). 확인 단계 최소 조정(confirm.MIN_STAY)과 같다
+SQUEEZE_STAY = 30
+SQUEEZED = " (머무는 시간 줄여서)"
+NO_CHANGE_MESSAGE = "지금 일정은 영향 없어요"
+MEAL_NAME = {"lunch": "점심", "dinner": "저녁"}
 
 
 def _m(time: dt.time) -> int:
@@ -106,6 +103,8 @@ class Situation:
     wish: t.ReplanWish | None = None
     # 지금 일정을 일찍 끝내서 앞당겨지면 비 시간에 들어가는 일정
     pulled_into_rain: set[str] = field(default_factory=set)
+    # 대체 사다리 1단계: 관광지 머무는 시간을 최소(SQUEEZE_STAY)까지 줄여서 짠다 (식사·예약은 그대로)
+    squeeze: bool = False
 
     @property
     def avoid(self) -> set[str]:
@@ -207,43 +206,6 @@ def with_pulled(sit: Situation, tools: MockToolbox) -> Situation:
     return dataclasses.replace(sit, pulled_into_rain=ids)
 
 
-class OneRequest:
-    """재계획 한 번 동안 같은 구간은 출발 시각이 달라도 한 번만 묻는다.
-    순서를 여러 개 맞춰 보면 같은 구간을 시각만 바꿔 계속 부르게 돼서 카카오 호출이 수백 번까지 늘었다.
-
-    전체 시간 제한: 길찾기에 REQUEST_BUDGET_SEC 넘게 쓰거나 카카오가 FAIL_LIMIT 번 실패하면(한도 초과·느림)
-    남은 구간은 직선거리 어림에 여유(ROUGH_MARGIN 배)를 얹은 값으로 검사한다. rough 가 True 면 어림값을 쓴 것."""
-
-    def __init__(self, tools: MockToolbox, budget: float = REQUEST_BUDGET_SEC):
-        self._tools = tools
-        self._memo: dict[tuple, int] = {}
-        self._budget = budget
-        self._start = time.monotonic()
-        self._fail0 = self._failures()
-        self.rough = False
-
-    def __getattr__(self, name):
-        return getattr(self._tools, name)
-
-    def _failures(self) -> int:
-        return getattr(getattr(self._tools, "kakao", None), "failures", 0) or 0
-
-    def travel_minutes(self, a, b, mode="car", date: dt.date | None = None, at: dt.time | None = None) -> int:
-        key = (round(a.lat, 5), round(a.lng, 5), round(b.lat, 5), round(b.lng, 5), mode)
-        if key in self._memo:
-            return self._memo[key]
-        if not self.rough and (time.monotonic() - self._start > self._budget
-                               or self._failures() - self._fail0 >= FAIL_LIMIT):
-            log.warning("재계획 길찾기 시간 초과·실패, 남은 구간은 어림값으로")
-            self.rough = True
-        if self.rough:
-            km = haversine_km(t.LatLng(lat=a.lat, lng=a.lng), t.LatLng(lat=b.lat, lng=b.lng))
-            self._memo[key] = math.ceil(_estimate_minutes(km, mode) * ROUGH_MARGIN)
-        else:
-            self._memo[key] = self._tools.travel_minutes(a, b, mode, date, at)
-        return self._memo[key]
-
-
 class _Rough:
     """길찾기 없이 직선거리로 어림하는 이동시간. 순서 후보를 거를 때만 쓴다."""
 
@@ -259,10 +221,11 @@ class _Rough:
 
 # ---------------------------------------------------------------- 배치
 
-def _stay(item: Stop | Place) -> int:
-    if isinstance(item, Stop):
-        return _m(item.end) - _m(item.start)
-    return stay_minutes(item)
+def _stay(item: Stop | Place, squeeze: bool = False) -> int:
+    stay = _m(item.end) - _m(item.start) if isinstance(item, Stop) else stay_minutes(item)
+    if squeeze and not is_meal(_place(item)) and not (isinstance(item, Stop) and item.fixed):
+        return min(stay, SQUEEZE_STAY)
+    return stay
 
 
 def _place(item: Stop | Place) -> Place:
@@ -342,7 +305,7 @@ def build(sit: Situation, tools: MockToolbox, order: list[Stop | Place],
                 if start > _m(DINNER_TO):
                     return f"{p.name} 저녁 시간({DINNER_TO:%H:%M}까지) 지나서 도착"
                 start = max(start, _m(DINNER_AT))
-            end = start + _stay(item)
+            end = start + _stay(item, sit.squeeze)
             if fixed:
                 back = tools.travel_minutes(p, fixed[0].place, sit.trip.mode, date, _t(end))
                 if end + back > _m(fixed[0].start):
@@ -419,7 +382,7 @@ class Workbench:
         like = set(near.place.tags) if near else set()
         out = []
         for p in self.tools.all_places():
-            if p.id in used or is_meal(p) != meal or on_chuja(p) or SKIP_TAGS & set(p.tags):
+            if p.id in used or is_meal(p) != meal or not new_pick_ok(p) or SKIP_TAGS & set(p.tags):
                 continue
             if p.id in sit.avoid or (kinds and kind(p) not in kinds):
                 continue
@@ -754,21 +717,30 @@ def _keeps_frozen(sit: Situation, day: Day) -> bool:
             and all(by_id.get(s.id) == s for s in sit.todo if s.fixed))
 
 
-def replan_rain(req: t.ReplanIn, tools: MockToolbox, planner=None, prefs: list[str] | None = None) -> t.ReplanOut:
-    tools = OneRequest(tools)
+def replan_rain(req: t.ReplanIn, tools: MockToolbox, planner=None, prefs: list[str] | None = None,
+                squeeze: bool = False) -> t.ReplanOut:
     sit = situation(req, tools)
     if sit is None:
         return t.ReplanOut(options=[])
-    sit = with_pulled(sit, tools)
-    if not (to_replace(sit) or sit.cut):
-        return t.ReplanOut(options=[])
+    sit = dataclasses.replace(with_pulled(sit, tools), squeeze=squeeze)
     bench = Workbench(sit, tools)
     options: list[t.ReplanOption] = []
+    if not (to_replace(sit) or sit.cut):
+        # 비 오는 시간에 실외 일정이 없으면 고칠 게 없다. 빈 답이 아니라 영향 없다는 정상 응답
+        return t.ReplanOut(options=[], status="no_change", message=NO_CHANGE_MESSAGE)
     take(req, bench, (planner or rule_plan)(bench, prefs or []), options)
     if planner and len(options) < 2:
         # LLM 이 낸 것 중 쓸 수 있는 게 모자라면 규칙 선택지로 채운다 (같은 일정은 빼고)
         take(req, bench, rule_plan(bench), options)
     return t.ReplanOut(options=options)
+
+
+def skipped_meals(sit: Situation, day: Day) -> str:
+    """식사를 빼는 선택지면 문구 앞에 "저녁 건너뛰고 " 처럼 드러낸다."""
+    before = {s.meal for s in sit.todo if s.meal}
+    after = {s.meal for s in day.stops[len(sit.done):] if s.meal}
+    lost = [MEAL_NAME[m] for m in ("lunch", "dinner") if m in before - after]
+    return f"{'·'.join(lost)} 건너뛰고 " if lost else ""
 
 
 def with_numbers(sit: Situation, day: Day, label: str) -> str:
@@ -801,5 +773,8 @@ def take(req: t.ReplanIn, bench: Workbench, picked: list[tuple[str, str]], optio
         days = list(req.trip.days)
         days[sit.day_index] = day
         trip = req.trip.model_copy(update={"days": days})
+        label = skipped_meals(sit, day) + label
+        if sit.squeeze:
+            label += SQUEEZED
         options.append(t.ReplanOption(label=with_numbers(sit, day, label), trip=trip, changed_stop_ids=_changed(sit.day, day),
                                       violations=check(sit, day)))

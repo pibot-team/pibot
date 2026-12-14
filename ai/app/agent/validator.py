@@ -74,6 +74,12 @@ def check_day(day: Day, rainy_hours: set[int] | None = None,
                 message=f"{day.stops[i - 1].place.name}과(와) {place.name} 시간이 겹침",
             ))
 
+        if place.access_check:
+            violations.append(Violation(
+                type="notice", severity="warning", date=day.date, stop_id=stop.id,
+                message=f"{place.name} 확인 필요: 좌표가 오름 안쪽이라 입구와 주차할 곳을 미리 찾아 두세요",
+            ))
+
         closure = closure_on(place.closed_weekdays, place.other_closures, day.date)
         today = hours_on(place.hours, day.date)
         if closure:

@@ -8,5 +8,7 @@
   {"id": "hrain7", "base": "t03", "day": 1, "at": "13:30", "message": "대수산봉 올라가는데 비", "kind": "rain"},
   {"id": "hrain8", "base": "t03", "day": 1, "at": "11:00", "message": "비 오기 시작했는데 오후 일정 어떡하지", "kind": "rain"},
   {"id": "hrain9", "base": "t03", "day": 2, "at": "10:00", "message": "비 와서 오름은 무리일 듯", "kind": "rain"},
-  {"id": "hrain10", "base": "t03", "day": 2, "at": "15:00", "message": "갯거리오름인데 비 쏟아짐", "kind": "rain"}
+  {"id": "hrain10", "base": "t03", "day": 2, "at": "15:00", "message": "갯거리오름인데 비 쏟아짐", "kind": "rain"},
+  {"id": "hrain11", "base": "t04", "day": 0, "at": "11:40", "message": "점심 먹으러 가는데 비가 꽤 와", "kind": "rain"},
+  {"id": "hrain12", "base": "t05", "day": 1, "at": "14:20", "message": "갑자기 소나기 오는데 오후 어떡해", "kind": "rain"}
 ]
