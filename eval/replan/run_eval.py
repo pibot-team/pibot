@@ -168,7 +168,8 @@ def overlap(a: Day, b: Day, at: dt.time) -> float:
 
 
 def run(label: str, understand_mode: str, replan_mode: str, cases_file: str = "cases.json",
-        dry: bool = False) -> dict:
+        dry: bool = False, plan: dict | None = None, max_kakao: int | None = None,
+        max_dollars: float | None = None) -> dict:
     """dry: 카카오 없이 돌려서 예상 호출 수만 센다 (이해도 규칙, LLM 비용 없음)."""
     places = rb.load_db_places()
     if places is None:
@@ -192,7 +193,20 @@ def run(label: str, understand_mode: str, replan_mode: str, cases_file: str = "c
     results = []
     bases: dict[str, Trip] = {}
     base_books: list[RouteBook] = []
+    stopped = None
     for c in cases:
+        # 상한: 지금까지 쓴 것 + 남은 예상(드라이런)이 넘으면 이 상황 전에 멈춘다
+        if plan and max_kakao is not None:
+            used = sum(b.asked for b in base_books) + sum(r.get("kakao", {}).get("asked", 0) for r in results)
+            left = (sum(n for b, n in plan["per_base"].items() if b not in bases)
+                    + sum(plan["per_case"].get(x["id"], 0) for x in cases[len(results):]))
+            if used + left > max_kakao:
+                stopped = f"카카오 상한 {max_kakao}회: 쓴 {used} + 남은 예상 {left}"
+        if max_dollars is not None and sum(v["dollars"] for v in cost(meters).values()) > max_dollars:
+            stopped = f"Claude 상한 {max_dollars}달러 넘음"
+        if stopped:
+            print(f"  멈춤 ({stopped}), {c['id']} 부터 안 잼", flush=True)
+            break
         if c["base"] not in bases:
             bases[c["base"]], book = base_trip(c["base"], new_tools)
             base_books.append(book)
@@ -244,7 +258,8 @@ def run(label: str, understand_mode: str, replan_mode: str, cases_file: str = "c
         row["message"] = out.message
         book = tools.book
         row["kakao"] = {"wanted": len(book.wanted), "asked": book.asked, "real": len(book.real),
-                        "over": len(book.over), "rough": len(book.rough), "stages": book.stages}
+                        "over": len(book.over), "rough": len(book.rough), "stages": book.stages,
+                        "rough_why": dict(book.reasons)}
 
         opts = []
         for o in out.options:
@@ -274,14 +289,24 @@ def run(label: str, understand_mode: str, replan_mode: str, cases_file: str = "c
     base = {"wanted": sum(len(b.wanted) for b in base_books), "asked": sum(b.asked for b in base_books),
             "real": sum(len(b.real) for b in base_books), "over": sum(len(b.over) for b in base_books),
             "rough": sum(len(b.rough) for b in base_books),
-            "stages": [s for b in base_books for s in b.stages]}
+            "stages": [s for b in base_books for s in b.stages],
+            "rough_why": dict(sum((b.reasons for b in base_books), Counter()))}
     if dry:
         return {"base": base["wanted"], "cases": sum(r.get("kakao", {}).get("wanted", 0) for r in results),
-                "rows": results}
+                "per_base": {b: len(bk.wanted) for b, bk in zip(bases, base_books)},
+                "per_case": {r["id"]: r.get("kakao", {}).get("wanted", 0) for r in results}, "rows": results}
+    base["stopped"] = stopped
+    base["kakao_sent"] = kakao.sent
     rough = base.get("rough", 0) + sum(r.get("kakao", {}).get("rough", 0) for r in results)
     base["valid"] = rough == 0
     if rough:
+        why = Counter(base["rough_why"])
+        for r in results:
+            why.update(r.get("kakao", {}).get("rough_why", {}))
         print(f"  무효: 카카오를 못 불러 어림값으로 남은 구간 {rough}개. 이 결과는 검증으로 쓰지 않는다")
+        print(f"  어림값 원인: 기본 일정 {base['rough_why']}, "
+              f"상황 {[(r['id'], r['kakao']['rough_why']) for r in results if r.get('kakao', {}).get('rough_why')]}")
+    print(f"  카카오에 실제로 보낸 요청: {kakao.sent} (실패 종류 {dict(kakao.reasons)})")
     RUNS.mkdir(parents=True, exist_ok=True)
     (RUNS / f"{label}.json").write_text(json.dumps({"base": base, "rows": results}, ensure_ascii=False,
                                                    indent=1) + "\n")
@@ -298,7 +323,7 @@ def eval_budget() -> Budget:
     return b
 
 
-def preflight(cases_file: str, force: bool) -> None:
+def preflight(cases_file: str, force: bool, max_kakao: int | None = None) -> dict:
     """카카오 없이 한 번 돌려 예상 호출 수를 내고, 남은 평가 예산과 비교한다.
     실제로는 수리(3단계) 때 몇 건 더 부를 수 있어서 1.3배로 본다."""
     est = run(  "dry", "rule", "rule", cases_file, dry=True)
@@ -308,13 +333,20 @@ def preflight(cases_file: str, force: bool) -> None:
     print(f"  예상 카카오 호출: 기본 일정 {est['base']} + 상황 {est['cases']} (여유 넣어 {need}) / 남은 평가 예산 {left}")
     if need > left and not force:
         sys.exit("  남은 예산을 넘을 것 같아 멈춤. 줄이거나 --force")
+    if max_kakao is not None and est["base"] + est["cases"] + 1 > max_kakao:
+        sys.exit(f"  예상 호출 {est['base'] + est['cases']} + 확인 1 이 상한 {max_kakao}회를 넘어 멈춤")
     # 장부는 이 컴퓨터에서 센 것만 안다 (카카오 쪽 실제 남은 한도는 모름). 한 번 불러 보고 안 되면 멈춘다
-    budget.take()
-    probe = KakaoDirections(settings.kakao_rest_api_key).minutes(
-        t.LatLng(lat=33.4, lng=126.3), t.LatLng(lat=33.45, lng=126.4), dt.date.today() + dt.timedelta(days=1),
-        dt.time(10))
+    if not budget.allows():
+        sys.exit("  평가 예산 없음")
+    k = KakaoDirections(settings.kakao_rest_api_key)
+    probe = k.minutes(t.LatLng(lat=33.4, lng=126.3), t.LatLng(lat=33.45, lng=126.4),
+                      dt.date.today() + dt.timedelta(days=1), dt.time(10))
+    if k.sent:
+        budget.record()
     if probe is None:
-        sys.exit("  카카오 응답 없음 (한도 초과일 수 있음). 어림값이 섞이면 검증이 안 되니 멈춤")
+        sys.exit(f"  카카오 응답 없음 ({k.last_error}). 어림값이 섞이면 검증이 안 되니 멈춤")
+    print("  확인 호출 1건 정상")
+    return est
 
 
 def pct(xs: list[float], q: float) -> float:
@@ -440,9 +472,12 @@ if __name__ == "__main__":
     p.add_argument("--compare", nargs="+")
     p.add_argument("--cases", default="cases.json", help="평가셋 파일 (cases_rain_holdout.json: 규칙 고칠 때 안 본 비 상황)")
     p.add_argument("--force", action="store_true", help="예상 호출이 남은 예산을 넘어도 돌림")
+    p.add_argument("--max-kakao", type=int, help="이번 실행 카카오 상한 (확인 1건 포함). 넘을 것 같으면 멈춤")
+    p.add_argument("--max-dollars", type=float, help="이번 실행 Claude 비용 상한. 넘으면 멈춤")
     a = p.parse_args()
     if a.compare:
         compare(a.compare)
     else:
-        preflight(a.cases, a.force)
-        run(a.label, a.understand, a.replan, a.cases)
+        est = preflight(a.cases, a.force, a.max_kakao)
+        run(a.label, a.understand, a.replan, a.cases, plan=est,
+            max_kakao=a.max_kakao - 1 if a.max_kakao else None, max_dollars=a.max_dollars)

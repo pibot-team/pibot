@@ -10,6 +10,7 @@ import datetime as dt
 import logging
 import math
 import time
+from collections import Counter
 
 from app.schemas import tools as t
 from app.tools.mock import PARKING_MINUTES, ROAD_FACTOR, SPEED_KMH, haversine_km
@@ -51,6 +52,8 @@ class RouteBook:
         self.real: dict[tuple, int] = {}
         # 확인하려 했지만 못 해서 어림값으로 둔 구간
         self.rough: set[tuple] = set()
+        # 어림값으로 둔 이유별 구간 수 (평가 기록용, 응답값은 없음)
+        self.reasons: Counter = Counter()
         self.asked = 0
         # 확인하려던 구간 (카카오 없이 돌리면 예상 호출 수)
         self.wanted: set[tuple] = set()
@@ -81,15 +84,24 @@ class RouteBook:
             self._start = time.monotonic()
         if mode != "car" or self.kakao is None:
             return careful_minutes(a, b, mode)
-        if (time.monotonic() - self._start > self.seconds or self._failures() - self._fail0 >= FAIL_LIMIT
-                or (self.budget is not None and not self.budget.take(self.user))):
+        skip = ("요청당 확인 시간 넘김" if time.monotonic() - self._start > self.seconds
+                else "실패가 쌓여 그만 물음" if self._failures() - self._fail0 >= FAIL_LIMIT
+                else "예산 상한" if self.budget is not None and not self.budget.allows(self.user) else None)
+        if skip:
             if key not in self.rough:
-                log.info("카카오 확인 못 함 (시간·실패·예산), 어림값으로")
+                log.info("카카오 확인 못 함 (%s), 어림값으로", skip)
+                self.reasons[skip] += 1
             self.rough.add(key)
             return careful_minutes(a, b, mode)
         self.asked += 1
+        sent0 = getattr(self.kakao, "sent", None)
         minutes = self.kakao.minutes(t.LatLng(lat=a.lat, lng=a.lng), t.LatLng(lat=b.lat, lng=b.lng), date, at)
+        # 장부에는 요청이 실제로 나간 것만 적는다
+        if self.budget is not None and (sent0 is None or self.kakao.sent > sent0):
+            self.budget.record(self.user)
         if minutes is None:
+            if key not in self.rough:
+                self.reasons[getattr(self.kakao, "last_error", None) or "카카오 실패"] += 1
             self.rough.add(key)
             return careful_minutes(a, b, mode)
         self.real[key] = minutes
