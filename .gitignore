@@ -40,5 +40,7 @@ eval/baseline/runs/
 eval/replan/runs/
 .kakao_budget.json
 .kakao_budget.tmp
+.plan_book.json
+.plan_book.tmp
 .ferry_requests.json
 .ferry_requests.tmp
