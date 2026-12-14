@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     # 일정 만들기 사용자당 횟수 상한 (베타 기간 전체)과 비용 장부 (app/tools/plans.py)
     plan_user_cap: int = 3
     plan_book_file: str = ".plan_book.json"
+    # 배편 섬을 일정에 넣어 달라는 요청 수 (말 내용은 안 남김)
+    ferry_book_file: str = ".ferry_requests.json"
 
     # Spring 백엔드 주소와 서버 간 호출용 키
     backend_url: str = "http://localhost:8080"

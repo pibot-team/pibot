@@ -6,7 +6,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from app.agent.kinds import is_cafe, is_meal, on_chuja
+from app.agent.kinds import is_cafe, is_meal, on_island
 from app.agent.order import arrange_in_order
 from app.agent.rain import RAIN_ORDER
 from app.agent.search import search_places
@@ -92,7 +92,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
             and h.place.id not in used | excluded
             and h.place.name.replace(" ", "") not in used_names
             and is_meal(h.place) == meal
-            and not on_chuja(h.place)
+            and not on_island(h.place)
             and not (free_only and h.place.fee)
         ]
         hits.sort(key=lambda h: (-h.score, RAIN_ORDER[h.place.indoor] if rainy else 0,

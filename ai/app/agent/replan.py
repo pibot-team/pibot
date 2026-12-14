@@ -14,7 +14,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 
-from app.agent.kinds import is_meal, kind, on_chuja
+from app.agent.kinds import is_meal, kind, new_pick_ok
 from app.agent.order import DINNER_FROM as DINNER_AT
 from app.agent.rain import rain_warning
 from app.agent.validator import DINNER_FROM, DINNER_TO, LUNCH_FROM, LUNCH_TO, check_day
@@ -382,7 +382,7 @@ class Workbench:
         like = set(near.place.tags) if near else set()
         out = []
         for p in self.tools.all_places():
-            if p.id in used or is_meal(p) != meal or on_chuja(p) or SKIP_TAGS & set(p.tags):
+            if p.id in used or is_meal(p) != meal or not new_pick_ok(p) or SKIP_TAGS & set(p.tags):
                 continue
             if p.id in sit.avoid or (kinds and kind(p) not in kinds):
                 continue

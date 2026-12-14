@@ -1,5 +1,6 @@
 """에이전트가 쓸 장소 목록. DB 가 있으면 places 테이블, 없으면 샘플."""
 
+import re
 from functools import cache
 
 from app.config import settings
@@ -8,7 +9,7 @@ from app.sample import load_places
 from app.schemas.itinerary import Place
 
 COLUMNS = ["id", "name", "lat", "lng", "category", "indoor", "hours", "closed_weekdays",
-           "other_closures", "notices", "parking", "typical_stay_minutes", "fee", "visitjeju_tags", "image_url", "parking_text"]
+           "other_closures", "notices", "parking", "typical_stay_minutes", "fee", "visitjeju_tags", "image_url", "parking_text", "address"]
 QUERY = f"SELECT {', '.join(COLUMNS)} FROM places"
 
 
@@ -45,9 +46,18 @@ def split_tags(tags) -> list[str]:
     return [x.strip() for tag in tags for x in tag.split("，") if x.strip()]
 
 
+# 산 번지 (예: '봉성리 산41'). 오름 한가운데 좌표라 차 길찾기가 도로를 못 찾을 수 있다
+MOUNTAIN_LOT = re.compile(r"산\s*\d")
+
+
+def needs_access_check(address: str | None, parking_text: str | None) -> bool:
+    """산 번지이고 원문 주차가 '불가'면 입구·주차 확인 필요 (12/14, 괴오름 길 못 찾음 뒤). 좌표 보정은 베타 뒤."""
+    return bool(address and MOUNTAIN_LOT.search(address) and parking_text and "불가" in parking_text)
+
+
 def _row(r: tuple) -> Place:
     (pid, name, lat, lng, category, indoor, hours, weekly, other, notices,
-     parking, stay, fee, tags, image_url, parking_text) = r
+     parking, stay, fee, tags, image_url, parking_text, address) = r
     parsed, note = parse_parking(parking_text)
     return Place(
         id=pid, name=name, lat=lat, lng=lng, category=category, indoor=indoor,
@@ -56,7 +66,7 @@ def _row(r: tuple) -> Place:
         other_closures=list(other), notices=[Notice.model_validate(n) for n in notices],
         parking=parking if parking is not None else parsed, parking_note=note,
         typical_stay_minutes=stay, fee=fee, tags=split_tags(tags), source="tourapi",
-        image_url=https(image_url),
+        image_url=https(image_url), access_check=needs_access_check(address, parking_text),
     )
 
 

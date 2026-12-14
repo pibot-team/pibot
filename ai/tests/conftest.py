@@ -13,3 +13,4 @@ def no_keys(monkeypatch, tmp_path_factory):
     tmp = tmp_path_factory.mktemp("ledger")
     monkeypatch.setattr(settings, "plan_book_file", str(tmp / "plans.json"))
     monkeypatch.setattr(settings, "kakao_budget_file", str(tmp / "kakao.json"))
+    monkeypatch.setattr(settings, "ferry_book_file", str(tmp / "ferry.json"))
