@@ -11,6 +11,7 @@ from app.agent.replan import (
     KIND_NAME,
     MAX_OPTIONS,
     NEARBY_LIMIT,
+    OneRequest,
     Situation,
     Workbench,
     _m,
@@ -172,6 +173,7 @@ def closed(sit: Situation, tools: MockToolbox, at: int, place_id: str | None) ->
 # ---------------------------------------------------------------- 진입
 
 def replan_event(req: t.ReplanIn, tools: MockToolbox) -> t.ReplanOut:
+    tools = OneRequest(tools)
     ev = req.event
     sit = situation(req, tools)
     if sit is None:

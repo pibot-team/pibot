@@ -1,4 +1,5 @@
 import datetime as dt
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -65,7 +66,7 @@ def test_reorder_alone_when_it_is_enough(trip):
     # 13시에만 비 -> 협재를 한림공원 뒤로 미루면 됨
     out = replan.replan_rain(rain_req(trip), MockToolbox(rain={"west": {13}}))
     first = out.options[0]
-    assert first.label.startswith("비 오는 동안 실내부터")
+    assert first.label.split(" (이동")[0].startswith("비 오는 동안 실내부터")
     before = {s.place.id for s in trip.days[0].stops}
     assert {s.place.id for s in stops(first)} == before
 
@@ -115,9 +116,9 @@ def test_dry_side_option_only_when_other_side_is_dry(trip, monkeypatch):
     # 샘플 동쪽은 한림에서 40분 넘게 걸려서, 거리와 상관없는 조건만 보려고 상한을 푼다
     monkeypatch.setattr(replan, "MAX_MOVE_MINUTES", 180)
     dry = replan.replan_rain(rain_req(trip), MockToolbox(rain={"west": {13, 14}}))
-    assert any("동쪽" in o.label for o in dry.options)
+    assert any("동쪽" in o.label.split(" (이동")[0] for o in dry.options)
     wet = replan.replan_rain(rain_req(trip), MockToolbox(rain={"west": {13, 14}, "east": {13, 14}}))
-    assert not any("동쪽" in o.label for o in wet.options)
+    assert not any("동쪽" in o.label.split(" (이동")[0] for o in wet.options)
 
 
 def test_reported_rain_counts_even_without_forecast(trip):
@@ -195,7 +196,7 @@ def test_llm_picks_replacement_and_writes_label(trip):
     ])
     llm = replan.LLMReplanner(client=client)
     out = replan.replan_rain(rain_req(trip), tools, llm)
-    assert out.options[0].label == "협재 대신 실내 전시"
+    assert out.options[0].label.split(" (이동")[0] == "협재 대신 실내 전시"
     # 하나만 내서 규칙 선택지로 채움
     assert len(out.options) >= 2
     assert llm.calls == 3
@@ -212,14 +213,14 @@ def test_llm_unknown_option_and_bad_tool_are_handled(trip):
     ])
     out = replan.replan_rain(rain_req(trip), tools, replan.LLMReplanner(client=client))
     assert "없는 도구" in str(client.requests[1]["messages"][-1]["content"][0]["content"])
-    assert out.options and all(o.label != "없는 선택지" for o in out.options)
+    assert out.options and all(o.label.split(" (이동")[0] != "없는 선택지" for o in out.options)
 
 
 def test_llm_error_falls_back_to_rules(trip):
     tools = MockToolbox(rain={"west": {13, 14}})
     out = replan.replan_rain(rain_req(trip), tools, replan.LLMReplanner(client=FakeClient([RuntimeError("down")])))
     rules = replan.replan_rain(rain_req(trip), tools)
-    assert [o.label for o in out.options] == [o.label for o in rules.options]
+    assert [o.label.split(" (이동")[0] for o in out.options] == [o.label.split(" (이동")[0] for o in rules.options]
 
 
 def test_llm_error_raises_when_strict(trip):
@@ -232,8 +233,8 @@ def test_llm_error_raises_when_strict(trip):
 def test_far_dry_side_is_not_offered(trip):
     # 한림에서 동쪽은 40분 넘게 걸려서 안 낸다. 대신 종류가 다른 근처 실내 안
     out = replan.replan_rain(rain_req(trip), wet({"west": {13, 14}}))
-    assert not any("동쪽" in o.label for o in out.options)
-    labels = [o.label for o in out.options]
+    assert not any("동쪽" in o.label.split(" (이동")[0] for o in out.options)
+    labels = [o.label.split(" (이동")[0] for o in out.options]
     assert "비 맞는 곳을 근처 실내로 바꾸기" in labels and "다른 종류 실내로 바꾸기" in labels
     new = [{s.place.id for s in stops(o)} - {s.place.id for s in trip.days[0].stops} for o in out.options]
     assert len({frozenset(n) for n in new if n}) == len([n for n in new if n])
@@ -246,3 +247,77 @@ def test_make_option_rejects_far_move(trip):
     bench = replan.Workbench(replan.situation(rain_req(trip), tools), tools)
     r = bench.make_option({"jeju-013": far.id})
     assert r["ok"] is False and "40분 넘음" in r["reason"]
+
+
+def test_same_route_asked_once_per_request():
+    # 순서를 여러 개 맞춰 봐도 같은 구간은 출발 시각이 달라도 한 번만 묻는다
+    calls = []
+
+    class Counting(MockToolbox):
+        def travel_minutes(self, a, b, mode="car", date=None, at=None):
+            calls.append(at)
+            return super().travel_minutes(a, b, mode)
+
+    tools = replan.OneRequest(Counting())
+    a, b = t.LatLng(lat=33.4, lng=126.3), t.LatLng(lat=33.5, lng=126.5)
+    first = tools.travel_minutes(a, b, "car", dt.date(2026, 11, 3), dt.time(10))
+    again = tools.travel_minutes(a, b, "car", dt.date(2026, 11, 3), dt.time(15))
+    assert first == again and len(calls) == 1
+    assert tools.all_places() == Counting().all_places()
+
+
+def test_rain_options_use_different_strategies(trip):
+    # 바꾸기만 세 개가 아니라: 근처 실내 / 비 맞는 곳 빼기 / 다른 종류 실내
+    out = replan.replan_rain(rain_req(trip), wet({"west": {13, 14}}))
+    labels = [o.label.split(" (이동")[0] for o in out.options]
+    assert labels[0] == "비 맞는 곳을 근처 실내로 바꾸기"
+    assert any("빼고" in x for x in labels)
+    dropped = next(o for o in out.options if "빼고" in o.label.split(" (이동")[0])
+    names = {s.place.name for s in stops(dropped)}
+    assert "협재해수욕장" not in names and "새별오름" not in names
+
+
+def test_rain_now_offers_waiting_it_out_indoors(trip):
+    # 실외(협재)에 있는데 지금 비 -> 근처 실내에 들렀다가 원래 일정대로 가는 안도 있다
+    hyeopjae = next(s for s in trip.days[0].stops if s.place.name == "협재해수욕장")
+    at = dt.datetime.combine(trip.days[0].date, hyeopjae.start) + dt.timedelta(minutes=10)
+    here = t.LatLng(lat=hyeopjae.place.lat, lng=hyeopjae.place.lng)
+    out = replan.replan_rain(rain_req(trip, at=at, where=here), wet({"west": {at.hour}}))
+    rest = [o for o in out.options if "쉬었다 가기" in o.label.split(" (이동")[0]]
+    assert rest
+    later = [s for s in stops(rest[0]) if s.start >= at.time()]
+    assert later[0].place.indoor == "indoor"
+
+
+def test_slow_or_failing_directions_fall_back_to_rough_minutes():
+    # 길찾기에 시간을 다 쓰거나 카카오가 계속 실패하면(한도 초과) 직선거리 어림에 여유를 얹어 쓴다
+    class Kakao:
+        failures = 0
+
+    class Slow(MockToolbox):
+        kakao = Kakao()
+
+        def travel_minutes(self, a, b, mode="car", date=None, at=None):
+            raise AssertionError("부르면 안 됨")
+
+    a, b = t.LatLng(lat=33.4, lng=126.3), t.LatLng(lat=33.5, lng=126.5)
+    late = replan.OneRequest(Slow(), budget=-1)
+    rough = late.travel_minutes(a, b, "car", dt.date(2026, 11, 3), dt.time(10))
+    assert late.rough and rough >= MockToolbox().travel_minutes(a, b) * 1.4
+
+    class Failing(MockToolbox):
+        kakao = Kakao()
+
+        def travel_minutes(self, a, b, mode="car", date=None, at=None):
+            self.kakao.failures += 1
+            return super().travel_minutes(a, b, mode)
+
+    tools = replan.OneRequest(Failing())
+    for lng in (126.31, 126.32, 126.33):
+        tools.travel_minutes(a, t.LatLng(lat=33.5, lng=lng), "car", dt.date(2026, 11, 3), dt.time(10))
+    assert tools.rough and Failing.kakao.failures == 2
+
+
+def test_option_label_shows_move_and_free_minutes(trip):
+    out = replan.replan_rain(rain_req(trip), wet({"west": {13, 14}}))
+    assert all(re.search(r"\(이동 \d+분, 여유 \d+분\)$", o.label) for o in out.options)

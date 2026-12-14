@@ -1,0 +1,12 @@
+[
+  {"id": "hrain1", "base": "t01", "day": 0, "at": "10:20", "message": "아침부터 비 오네", "kind": "rain"},
+  {"id": "hrain2", "base": "t01", "day": 0, "at": "15:10", "message": "사계해변인데 비 내린다", "kind": "rain"},
+  {"id": "hrain3", "base": "t02", "day": 0, "at": "10:00", "message": "비 소식 있대 지금 조금씩 와", "kind": "rain"},
+  {"id": "hrain4", "base": "t02", "day": 1, "at": "13:40", "message": "세화 왔는데 비가 와", "kind": "rain"},
+  {"id": "hrain5", "base": "t02", "day": 1, "at": "16:00", "message": "섭지코지 가려는데 비 와", "kind": "rain"},
+  {"id": "hrain6", "base": "t03", "day": 0, "at": "09:50", "message": "오름 오르는데 비 와요", "kind": "rain"},
+  {"id": "hrain7", "base": "t03", "day": 1, "at": "13:30", "message": "대수산봉 올라가는데 비", "kind": "rain"},
+  {"id": "hrain8", "base": "t03", "day": 1, "at": "11:00", "message": "비 오기 시작했는데 오후 일정 어떡하지", "kind": "rain"},
+  {"id": "hrain9", "base": "t03", "day": 2, "at": "10:00", "message": "비 와서 오름은 무리일 듯", "kind": "rain"},
+  {"id": "hrain10", "base": "t03", "day": 2, "at": "15:00", "message": "갯거리오름인데 비 쏟아짐", "kind": "rain"}
+]

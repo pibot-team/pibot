@@ -30,9 +30,10 @@ def plan_trip(req: t.TripRequest, tools: MockToolbox | None = None) -> t.PlanTri
 
 
 def replan(req: t.ReplanIn, tools: MockToolbox | None = None) -> t.ReplanOut:
-    # 비는 LLM(키 있으면)이 도구를 골라 부르고, 늦음·웨이팅·피곤·문 닫음은 아직 규칙. 빈 시간은 fill-gap
+    # 재계획 선택지는 전부 규칙으로 만든다 (비도). LLM 도구 루프는 느리고(최대 30초대) 전략이 한쪽으로 몰려서 안 쓴다.
+    # 빈 시간은 fill-gap
     if req.event.type == "rain":
-        return replan_.replan_rain(req, tools or default_tools(), replan_.default_replanner())
+        return replan_.replan_rain(req, tools or default_tools())
     if req.event.type == "free_time":
         raise NotImplementedError
     return events.replan_event(req, tools or default_tools())

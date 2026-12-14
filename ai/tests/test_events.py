@@ -54,11 +54,11 @@ def no_errors(option):
 def test_delay_pushes_or_drops_one(trip, tools):
     opts = ask(trip, tools, type="delay", at=at(14, 15), minutes=30)
     push, drop = opts
-    assert "밀기" in push.label
+    assert "밀기" in push.label.split(" (이동")[0]
     assert names(push.trip) == names(trip)  # 같은 곳, 시각만 밀림
     assert push.trip.days[0].stops[-1].start > trip.days[0].stops[-1].start
     gone = set(names(trip)) - set(names(drop.trip))
-    assert len(gone) == 1 and "빼고" in drop.label
+    assert len(gone) == 1 and "빼고" in drop.label.split(" (이동")[0]
     assert set(drop.changed_stop_ids) >= {s.id for s in trip.days[0].stops if s.place.name in gone}
     for o in opts:
         assert keeps_past_and_fixed(trip, o, dt.time(14, 15)) and no_errors(o)
@@ -77,7 +77,7 @@ def test_waiting_wait_or_go_elsewhere(trip, tools):
     opts = ask(trip, tools, type="waiting", at=at(14, 18), minutes=40, place_id=park.place.id,
                location=t.LatLng(lat=park.place.lat, lng=park.place.lng))
     wait = opts[0]
-    assert "기다리고" in wait.label
+    assert "기다리고" in wait.label.split(" (이동")[0]
     first = next(s for s in wait.trip.days[0].stops if s.place.id == park.place.id)
     assert first.start >= dt.time(14, 58)
     for o in opts:
@@ -93,10 +93,10 @@ def test_waiting_at_lunch_keeps_lunch_time(trip, tools):
     lunch = trip.days[0].stops[1]
     opts = ask(trip, tools, type="waiting", at=at(12), minutes=40, place_id=lunch.place.id,
                location=t.LatLng(lat=lunch.place.lat, lng=lunch.place.lng))
-    assert opts and "기다리고" in opts[0].label
+    assert opts and "기다리고" in opts[0].label.split(" (이동")[0]
     for o in opts:
         meal = [s for s in o.trip.days[0].stops if s.place.category == lunch.place.category]
-        assert meal and dt.time(11) <= meal[0].start <= dt.time(14, 30), o.label
+        assert meal and dt.time(11) <= meal[0].start <= dt.time(14, 30), o.label.split(" (이동")[0]
         assert no_errors(o)
 
 
@@ -109,10 +109,10 @@ def test_waiting_at_reserved_stop_gives_nothing(trip, tools):
 def test_tired_rest_at_cafe_next_or_finish_early(trip, tools):
     cafe, short = ask(trip, tools, type="tired", at=at(13))
     nxt = cafe.trip.days[0].stops[2]
-    assert kind(nxt.place) == "카페" and "쉬기" in cafe.label  # 다음 곳 자리에 카페
+    assert kind(nxt.place) == "카페" and "쉬기" in cafe.label.split(" (이동")[0]  # 다음 곳 자리에 카페
     assert len(short.trip.days[0].stops) < len(trip.days[0].stops)
     assert short.trip.days[0].stops[-1].end < trip.days[0].stops[-1].end
-    assert "일찍 마무리" in short.label
+    assert "일찍 마무리" in short.label.split(" (이동")[0]
     for o in (cafe, short):
         assert keeps_past_and_fixed(trip, o, dt.time(13)) and no_errors(o)
 
@@ -121,7 +121,7 @@ def test_closed_swap_same_kind_or_skip(trip, tools):
     gone = trip.days[0].stops[4]
     opts = ask(trip, tools, type="closed", at=at(11, 30), place_id=gone.place.id)
     assert opts and all(gone.place.id not in [s.place.id for s in o.trip.days[0].stops] for o in opts)
-    assert "빼고" in opts[-1].label and gone.id in opts[-1].changed_stop_ids
+    assert "빼고" in opts[-1].label.split(" (이동")[0] and gone.id in opts[-1].changed_stop_ids
     for o in opts:
         assert keeps_past_and_fixed(trip, o, dt.time(11, 30)) and no_errors(o)
 
@@ -138,11 +138,11 @@ def test_closed_swaps_to_same_kind_when_there_is_one(trip):
     tools = MockToolbox(places=(*load_places(), GALLERY, near))
     opts = ask(trip, tools, type="closed", at=at(9), place_id=trip.days[0].stops[0].place.id)
     gone = trip.days[0].stops[0]
-    swaps = [o for o in opts if "바꾸기" in o.label]
+    swaps = [o for o in opts if "바꾸기" in o.label.split(" (이동")[0]]
     assert swaps
     for o in swaps:
         new = [s.place for s in o.trip.days[0].stops if s.id not in {x.id for x in trip.days[0].stops}]
-        assert [p.category for p in new] == [gone.place.category], o.label
+        assert [p.category for p in new] == [gone.place.category], o.label.split(" (이동")[0]
 
 
 def test_label_particle():

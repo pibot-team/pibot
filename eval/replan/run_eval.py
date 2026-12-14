@@ -19,6 +19,7 @@
 import argparse
 import datetime as dt
 import json
+import math
 import statistics
 import sys
 import time
@@ -29,6 +30,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "eval" / "baseline"))
 
+import httpx
 import run_baseline as rb
 
 from app.agent import events, gap
@@ -39,6 +41,7 @@ from app.agent.kinds import is_meal
 from app.agent.select import rule_select
 from app.schemas import tools as t
 from app.schemas.itinerary import Day, Trip
+from app.tools.mock import MockToolbox
 
 RUNS = HERE / "runs"
 # 100만 토큰당 달러 (입력, 출력)
@@ -121,18 +124,51 @@ def strategy(before: Day, after: Day, at: dt.time) -> str:
     return "밀기" if shifted else "그대로"
 
 
+def strategy_by_names(before: list[str], after: list[str]) -> str:
+    """저장된 결과(남은 일정 이름)만으로 다시 매기는 전략. strategy() 와 달리 지금 있는 곳을 일찍 끝낸 것은 빼기로 안 친다.
+    새 장소를 끼우기만 하고 원래 남은 곳을 다 지키면 "쉬었다 가기"."""
+    new = [n for n in after if n not in before]
+    removed = [n for n in before if n not in after]
+    if new and not removed:
+        return "쉬었다 가기"
+    if new:
+        return "바꾸기"
+    if removed:
+        return "빼기"
+    return "밀기"
+
+
 def overlap(a: Day, b: Day, at: dt.time) -> float:
     sa = {s.place.id for s in a.stops if s.start >= at}
     sb = {s.place.id for s in b.stops if s.start >= at}
     return len(sa & sb) / len(sa | sb) if sa | sb else 1.0
 
 
-def run(label: str, understand_mode: str, replan_mode: str) -> None:
+def run(label: str, understand_mode: str, replan_mode: str, cases_file: str = "cases.json") -> None:
     kakao = rb.KakaoTravel()
     places = rb.load_db_places()
     if places is None:
         sys.exit("DB 연결 안 됨")
     tools = rb.KakaoToolbox(kakao, places=places)
+    # 상황마다 조회한 서로 다른 구간 (캐시가 없으면 이만큼 카카오를 부른다 = 첫 조회 호출 수)
+    keys: set[str] = set()
+    # 운영 카카오 클라이언트는 같은 구간을 1시간 단위로 저장한다. 운영에서 부를 횟수는 이쪽
+    hour_keys: set[tuple] = set()
+    real_minutes = tools.travel_minutes
+
+    def counted(a, b, mode="car", date=None, at=None):
+        if mode == "car" and date is not None and at is not None:
+            keys.add(kakao.route_key(a, b, date, at))
+            hour_keys.add((round(a.lat, 5), round(a.lng, 5), round(b.lat, 5), round(b.lng, 5), date, at.hour))
+        try:
+            return real_minutes(a, b, mode, date, at)
+        except httpx.HTTPStatusError:
+            # 카카오 한도 초과 등: 저장 안 된 구간은 어림값(여유 1.5배)으로 이어가고 센다. 결과에 표시됨
+            misses.add((a.lat, a.lng, b.lat, b.lng))
+            return math.ceil(MockToolbox().travel_minutes(a, b, mode) * 1.5)
+
+    misses: set[tuple] = set()
+    tools.travel_minutes = counted
     # 운영과 같은 시간 제한 (이해 15초, 재계획 30초)
     meters = []
     llm_u = llm_r = None
@@ -142,7 +178,7 @@ def run(label: str, understand_mode: str, replan_mode: str) -> None:
     if replan_mode == "llm":
         meters.append(Meter(30))
         llm_r = rp.LLMReplanner(client=meters[-1])
-    cases = json.loads((HERE / "cases.json").read_text())
+    cases = json.loads((HERE / cases_file).read_text())
     results = []
     for c in cases:
         trip = base_trip(c["base"], tools)
@@ -167,6 +203,8 @@ def run(label: str, understand_mode: str, replan_mode: str) -> None:
         }
 
         # 2. 정답 상황으로 재계획
+        keys.clear()
+        hour_keys.clear()
         event = t.TripEvent(type=c["kind"], at=at, location=loc, minutes=c.get("minutes"),
                             place_id=place_id, message=c["message"])
         t0 = time.time()
@@ -175,6 +213,7 @@ def run(label: str, understand_mode: str, replan_mode: str) -> None:
             until = dt.datetime.combine(day.date, nxt.start if nxt else dt.time(19, 0))
             out = gap.fill_gap(t.FillGapIn(location=loc, now=at, until=until, next_stop=nxt), tools)
             row["replan_sec"] = round(time.time() - t0, 2)
+            row["routes"] = len(keys)
             row["suggestions"] = [s.place.name for s in out.suggestions]
             results.append(row)
             print(f"  {c['id']:<8} 이해 {got.kind:<9} 추천 {len(out.suggestions)}곳  {row['replan_sec']}초", flush=True)
@@ -185,6 +224,8 @@ def run(label: str, understand_mode: str, replan_mode: str) -> None:
         else:
             out = events.replan_event(req, tools)
         row["replan_sec"] = round(time.time() - t0, 2)
+        row["routes"] = len(keys)
+        row["routes_hour"] = len(hour_keys)
 
         opts = []
         for o in out.options:
@@ -207,8 +248,10 @@ def run(label: str, understand_mode: str, replan_mode: str) -> None:
                                                 for a, b in pairs), 2) if pairs else None)
         results.append(row)
         print(f"  {c['id']:<8} 이해 {got.kind:<9} 선택지 {len(opts)}개 "
-              f"{[o['strategy'] for o in opts]}  {row['replan_sec']}초", flush=True)
+              f"{[o['strategy'] for o in opts]}  {row['replan_sec']}초  구간 {row['routes']}", flush=True)
     kakao.save()
+    if misses:
+        print(f"  주의: 카카오를 못 불러 어림값을 쓴 구간 {len(misses)}개")
     RUNS.mkdir(parents=True, exist_ok=True)
     (RUNS / f"{label}.json").write_text(json.dumps(results, ensure_ascii=False, indent=1) + "\n")
     spent = cost(meters)
@@ -222,8 +265,32 @@ def pct(xs: list[float], q: float) -> float:
     return xs[min(len(xs) - 1, int(q * len(xs)))] if xs else 0.0
 
 
+def relabel(results: list[dict]) -> None:
+    """저장된 결과에 strategy_by_names 로 다시 매긴 전략(o["strategy2"])을 붙인다."""
+    cases = {c["id"]: c for f in HERE.glob("cases*.json") for c in json.loads(f.read_text())}
+    bases: dict[str, Trip] = {}
+    for r in results:
+        c = cases[r["id"]]
+        if c["base"] not in bases:
+            bases[c["base"]] = Trip.model_validate_json((RUNS / f"base_{c['base']}.json").read_text())
+        at = dt.time.fromisoformat(c["at"])
+        # 지금 있는 곳(이미 시작한 일정)은 빼고 앞으로 갈 곳만 비교
+        before = [s.place.name for s in bases[c["base"]].days[c["day"]].stops if s.start >= at]
+        for o in r.get("options", []):
+            after = [x.split(" ", 1)[1] for x in o["stops"] if dt.time.fromisoformat(x[:5]) >= at]
+            o["strategy2"] = strategy_by_names(before, after)
+
+
+def split(rows: list[dict], key: str) -> str:
+    multi = [r for r in rows if len(r["options"]) >= 2]
+    n = sum(len({o[key] for o in r["options"]}) > 1 for r in multi)
+    return f"{n}/{len(rows)}"
+
+
 def summary(results: list[dict]) -> dict:
+    relabel(results)
     rp_rows = [r for r in results if r["kind"] in REPLAN_KINDS]
+    rain = [r for r in results if r["kind"] == "rain"]
     opts = [o for r in rp_rows for o in r["options"]]
     multi = [r for r in rp_rows if len(r["options"]) >= 2]
     return {
@@ -241,6 +308,13 @@ def summary(results: list[dict]) -> dict:
         "남은 장소 겹침 평균": (statistics.mean(r["overlap"] for r in multi) if multi else None),
         "전략 분포": dict(Counter(o["strategy"] for o in opts)),
         "빈 시간 추천 0곳": sum(not r["suggestions"] for r in results if r["kind"] == "free_time"),
+        "비 상황 전략 갈림 (기존 매김 / 일정 이름 기준)": f"{split(rain, 'strategy')} / {split(rain, 'strategy2')}",
+        "비 상황 전략 (일정 이름 기준)": [[o["strategy2"] for o in r["options"]] for r in rain],
+        "재계획 1건당 조회 구간 평균·최대": ([round(statistics.mean(r["routes"] for r in rp_rows), 1),
+                                     max(r["routes"] for r in rp_rows)] if "routes" in rp_rows[0] else "기록 없음"),
+        "재계획 1건당 운영 카카오 호출 평균·최대": ([round(statistics.mean(r["routes_hour"] for r in rp_rows), 1),
+                                        max(r["routes_hour"] for r in rp_rows)]
+                                       if "routes_hour" in rp_rows[0] else "기록 없음"),
         "이해 p50·p90·최대(초)": [pct([r["understand_sec"] for r in results], q) for q in (0.5, 0.9, 1.0)],
         "재계획 p50·p90·최대(초)": [pct([r["replan_sec"] for r in results], q) for q in (0.5, 0.9, 1.0)],
     }
@@ -277,8 +351,9 @@ if __name__ == "__main__":
     p.add_argument("--understand", choices=["rule", "llm"], default="rule")
     p.add_argument("--replan", choices=["rule", "llm"], default="rule")
     p.add_argument("--compare", nargs="+")
+    p.add_argument("--cases", default="cases.json", help="평가셋 파일 (cases_rain_holdout.json: 규칙 고칠 때 안 본 비 상황)")
     a = p.parse_args()
     if a.compare:
         compare(a.compare)
     else:
-        run(a.label, a.understand, a.replan)
+        run(a.label, a.understand, a.replan, a.cases)
