@@ -200,3 +200,45 @@ def test_option_that_drops_a_meal_says_so():
     without = sit.day.model_copy(update={"stops": [s for s in sit.day.stops if s.meal != meal]})
     assert rp.skipped_meals(sit, without) == f"{rp.MEAL_NAME[meal]} 건너뛰고 "
     assert rp.skipped_meals(sit, sit.day) == ""
+
+
+def test_ledger_counts_only_sent_requests_and_keeps_why(tmp_path):
+    class Sent(FakeKakao):
+        def __init__(self, sent):
+            super().__init__(fail=True)
+            self.sent, self.do_send, self.reasons, self.last_error = 0, sent, {}, None
+
+        def minutes(self, a, b, date, at):
+            self.sent += self.do_send
+            self.last_error = "길 못 찾음 (코드 102)"
+            return super().minutes(a, b, date, at)
+
+    budget = Budget(tmp_path / "b.json", env="eval", dev_cap=10)
+    RouteBook(Sent(sent=0), budget=budget).confirm(A, B, "car", DAY, dt.time(10))
+    assert budget.used()["total"] == 0
+    book = RouteBook(Sent(sent=1), budget=budget)
+    book.confirm(A, B, "car", DAY, dt.time(10))
+    assert budget.used()["total"] == 1 and book.reasons == {"길 못 찾음 (코드 102)": 1}
+    late = RouteBook(FakeKakao(), seconds=-1)
+    late.confirm(A, B, "car", DAY, dt.time(10))
+    assert late.reasons == {"요청당 확인 시간 넘김": 1}
+
+
+def test_kakao_failure_kinds_without_values():
+    import httpx
+
+    from app.tools.kakao import KakaoDirections
+
+    def answer(body, status=200):
+        return httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(status, json=body)))
+
+    k = KakaoDirections("x", answer({"code": -10, "msg": "API limit has been exceeded."}, 400))
+    assert k.seconds(A, B, DAY, dt.time(10)) is None and k.last_error == "한도 초과" and k.sent == 1
+    k = KakaoDirections("x", answer({"routes": [{"result_code": 102}]}))
+    assert k.seconds(A, B, DAY, dt.time(10)) is None and k.reasons == {"길 못 찾음 (코드 102)": 1}
+
+    def slow(r):
+        raise httpx.ReadTimeout("느림")
+
+    k = KakaoDirections("x", httpx.Client(transport=httpx.MockTransport(slow)))
+    assert k.seconds(A, B, DAY, dt.time(10)) is None and k.last_error == "시간 초과"

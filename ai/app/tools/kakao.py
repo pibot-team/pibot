@@ -9,6 +9,7 @@
 import datetime as dt
 import logging
 import math
+from collections import Counter
 
 import httpx
 
@@ -24,6 +25,22 @@ PARKING_MINUTES = 5
 BUCKET_MINUTES = 10
 
 
+def failure_kind(e: Exception) -> str:
+    """실패 종류 이름. 응답 내용은 남기지 않는다."""
+    if isinstance(e, httpx.TimeoutException):
+        return "시간 초과"
+    if isinstance(e, httpx.HTTPStatusError):
+        try:
+            if e.response.json().get("code") == -10:
+                return "한도 초과"
+        except ValueError:
+            pass
+        return f"HTTP {e.response.status_code}"
+    if isinstance(e, httpx.HTTPError):
+        return "연결 실패"
+    return "응답 형식"
+
+
 class KakaoDirections:
     def __init__(self, key: str, client: httpx.Client | None = None):
         self.key = key
@@ -31,6 +48,11 @@ class KakaoDirections:
         self.calls = 0
         # 실패한 호출 수 (한도 초과·시간 초과 등). 재계획은 이게 늘면 어림값으로 바꾼다
         self.failures = 0
+        # 요청을 실제로 보낸 수 (예산 장부는 이것만 센다)
+        self.sent = 0
+        # 못 받은 이유별 수와 마지막 이유. 응답값은 남기지 않고 종류만 센다
+        self.reasons: Counter = Counter()
+        self.last_error: str | None = None
 
     @staticmethod
     def departure(date: dt.date, at: dt.time, today: dt.date | None = None) -> dt.datetime:
@@ -43,6 +65,8 @@ class KakaoDirections:
 
     def seconds(self, a: t.LatLng, b: t.LatLng, date: dt.date, at: dt.time) -> int | None:
         dep = self.departure(date, at)
+        self.last_error = None
+        self.sent += 1
         try:
             res = self.client.get(URL, headers={"Authorization": f"KakaoAK {self.key}"}, params={
                 "origin": f"{a.lng},{a.lat}", "destination": f"{b.lng},{b.lat}",
@@ -54,11 +78,21 @@ class KakaoDirections:
             # 일시적인 실패일 수 있어 저장하지 않는다
             log.warning("카카오 길찾기 실패: %s", type(e).__name__)
             self.failures += 1
+            self._why(failure_kind(e))
             return None
         self.calls += 1
         code = route.get("result_code")
         # 0 = 성공, 104 = 출발지와 도착지가 5m 이내, 그 밖(102 도로 없음 등)은 못 찾음
-        return route["summary"]["duration"] if code == 0 else 0 if code == 104 else None
+        if code == 0:
+            return route["summary"]["duration"]
+        if code == 104:
+            return 0
+        self._why(f"길 못 찾음 (코드 {code})")
+        return None
+
+    def _why(self, reason: str) -> None:
+        self.last_error = reason
+        self.reasons[reason] += 1
 
     def minutes(self, a: t.LatLng, b: t.LatLng, date: dt.date, at: dt.time) -> int | None:
         sec = self.seconds(a, b, date, at)

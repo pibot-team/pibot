@@ -58,14 +58,22 @@ class Budget:
             left = min(left, self.user_cap - sum(r[1] == "beta" and r[2] == user for r in rows))
         return max(0, left)
 
-    def take(self, user: str | None = None) -> bool:
-        """한 번 부를 수 있으면 적고 True. 상한이면 False (부르는 쪽이 어림값으로)."""
+    def allows(self, user: str | None = None) -> bool:
+        """한 번 더 부를 수 있는지만 본다 (적지 않음)."""
+        return self.remaining(user) > 0
+
+    def record(self, user: str | None = None) -> None:
+        """카카오에 요청을 실제로 보낸 뒤에 적는다. 보내기 전에 멈추면 안 센다."""
         now = time.time()
-        if self.remaining(user, now) <= 0:
-            return False
         rows = self._load(now)
         rows.append([now, self.env, user])
         self._save(rows)
+
+    def take(self, user: str | None = None) -> bool:
+        """바로 부를 때만 쓴다: 부를 수 있으면 적고 True. 상한이면 False."""
+        if not self.allows(user):
+            return False
+        self.record(user)
         return True
 
 
