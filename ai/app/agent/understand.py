@@ -13,6 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.agent import ferry
 from app.agent.kinds import kind
 from app.config import settings
 from app.hours.calendar import closure_on, hours_on
@@ -391,6 +392,10 @@ def answer(place: Place | None, topic: Topic, date: dt.date) -> str:
 # ---------------------------------------------------------------- 진입
 
 def understand(req: t.UnderstandIn, llm=None) -> t.UnderstandOut:
+    if island := ferry.asked_island(req.message):
+        # 배편 섬은 일정에 안 넣는다. LLM 부르기 전에 답하고 요청 수만 센다
+        ferry.record(island)
+        return t.UnderstandOut(kind="question", answer=ferry.answer(island), source="rule")
     read, source = None, "rule"
     if llm is not None:
         try:

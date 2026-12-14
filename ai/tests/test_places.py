@@ -10,7 +10,7 @@ def test_https_upgrades_http_only():
 
 def test_row_carries_image_url():
     base = ("p1", "카페", 33.2, 126.3, "음식점", "indoor", None, [], [], [], None, None, None, [])
-    tail = (None,)
+    tail = (None, None)
     assert _row(base + ("http://tong.visitkorea.or.kr/a.jpg",) + tail).image_url == "https://tong.visitkorea.or.kr/a.jpg"
     assert _row(base + (None,) + tail).image_url is None
 
@@ -28,6 +28,7 @@ def test_parse_parking():
 
 def test_row_splits_glued_tags_and_reads_parking():
     p = _row(("p1", "오늘의바다", 33.2, 126.5, "음식점", "indoor", None, [], [], [], None, None, None,
-              ["오늘의바다，서귀포카페，오션뷰카페"], None, "가능(무료)"))
+              ["오늘의바다，서귀포카페，오션뷰카페"], None, "가능(무료)", "제주 서귀포시 1"))
+    assert not p.access_check
     assert p.tags == ["오늘의바다", "서귀포카페", "오션뷰카페"]
     assert p.parking is True and p.parking_note == "무료"

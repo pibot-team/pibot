@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     # 베타 사용자 한 명당 최근 24시간 상한. 넘으면 어림값으로
     kakao_user_cap: int = 150
     kakao_budget_file: str = ".kakao_budget.json"
+    # 배편 섬을 일정에 넣어 달라는 요청 수 (말 내용은 안 남김)
+    ferry_book_file: str = ".ferry_requests.json"
 
     # Spring 백엔드 주소와 서버 간 호출용 키
     backend_url: str = "http://localhost:8080"

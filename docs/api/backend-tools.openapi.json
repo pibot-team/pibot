@@ -763,6 +763,11 @@
             ],
             "title": "Source"
           },
+          "access_check": {
+            "type": "boolean",
+            "title": "Access Check",
+            "default": false
+          },
           "image_url": {
             "anyOf": [
               {
@@ -923,6 +928,11 @@
               }
             ],
             "title": "Source"
+          },
+          "access_check": {
+            "type": "boolean",
+            "title": "Access Check",
+            "default": false
           },
           "image_url": {
             "anyOf": [

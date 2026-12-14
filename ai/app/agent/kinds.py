@@ -28,12 +28,29 @@ def is_meal(p: Place) -> bool:
     return p.category == MEAL_CATEGORY and not is_cafe(p)
 
 
-# 추자도는 본섬에서 배로 2시간 넘게 걸려 렌터카 일정에 못 넣는다 (본섬은 북위 33.57 아래)
-CHUJA_LAT = 33.8
+# 배를 타야 가는 섬. 렌터카 일정 자동 후보에서 뺀다 (데이터는 남겨 둠. 배편 여행은 지원하지 않는다)
+# 위도·경도 범위 (남, 북, 서, 동). 본섬 해안 장소가 안 섞이는 것을 12/14 확인
+ISLANDS = {
+    "추자도": (33.8, 34.1, 126.1, 126.5),
+    "우도": (33.48, 33.53, 126.93, 126.98),
+    "가파도": (33.15, 33.18, 126.26, 126.28),
+    "마라도": (33.11, 33.13, 126.26, 126.28),
+    "비양도": (33.40, 33.42, 126.22, 126.24),
+    "차귀도": (33.30, 33.32, 126.14, 126.16),
+}
 
 
-def on_chuja(p: Place) -> bool:
-    return p.lat > CHUJA_LAT
+def island_of(p: Place) -> str | None:
+    return next((name for name, (s, n, w, e) in ISLANDS.items() if s <= p.lat <= n and w <= p.lng <= e), None)
+
+
+def on_island(p: Place) -> bool:
+    return island_of(p) is not None
+
+
+def new_pick_ok(p: Place) -> bool:
+    """재계획·빈 시간에 새로 추천해도 되는 곳. 섬과 입구 확인이 필요한 곳은 뺀다 (이미 일정에 있으면 그대로)."""
+    return not on_island(p) and not p.access_check
 
 
 def kind(p: Place) -> str:

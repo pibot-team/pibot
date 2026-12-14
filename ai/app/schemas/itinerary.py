@@ -37,6 +37,8 @@ class Place(BaseModel):
     fee: int | None = None
     tags: list[str] = Field(default_factory=list)
     source: str | None = None
+    # 좌표가 도로에서 멀 수 있어 입구·주차 확인이 필요한 곳 (산 번지에 주차 불가). 재계획 새 후보로는 안 쓴다
+    access_check: bool = False
     # 관광공사 대표 사진 1장 (https). 없는 곳이 많다. 쓸 때 "사진 한국관광공사" 표시
     image_url: str | None = None
 
