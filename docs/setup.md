@@ -27,7 +27,7 @@ db와 ai가 뜬다. backend는 자기 레포에서 띄우고 `localhost:5432`로
 
 ## DB 테이블 만들기
 
-`places`, `place_search`는 ai 쪽 Alembic으로 관리한다. Spring 쪽 테이블은 Flyway가 맡는다.
+`places`, `place_search`, `parking_lots`는 ai 쪽 Alembic으로 관리한다. Spring 쪽 테이블은 Flyway가 맡는다.
 
 ```bash
 docker compose up -d db
@@ -72,6 +72,18 @@ python ../data/scripts/collect_tourapi.py
 ```
 
 결과는 `data/raw/jeju_places.json`에 저장되고, 필드별 빈 값 비율이 출력된다.
+
+## 공영주차장 넣기
+
+공공데이터포털에서 "전국주차장정보표준데이터" 활용신청을 한 뒤:
+
+```bash
+cd ai
+python ../data/scripts/collect_parking.py --dry-run   # 개수만
+python ../data/scripts/collect_parking.py
+```
+
+서귀포시는 등록된 곳이 적다 (2026-12-15 기준 제주시 1,544곳, 서귀포시 113곳).
 
 ## API 키
 

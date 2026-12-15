@@ -17,6 +17,7 @@ from app.agent import ferry
 from app.agent.kinds import kind
 from app.config import settings
 from app.hours.calendar import closure_on, hours_on
+from app.parking import nearby_text
 from app.schemas import tools as t
 from app.schemas.itinerary import Place, Stop
 
@@ -377,11 +378,12 @@ def answer(place: Place | None, topic: Topic, date: dt.date) -> str:
             text += f" 입장은 {hours.last_entry:%H:%M}까지예요."
         return text
     if topic == "parking":
+        near = None if place.parking else nearby_text(place.lat, place.lng)
         if place.parking is None:
-            return f"{name} 주차 정보는 확인이 안 돼요."
+            return f"{name} 주차 정보는 확인이 안 돼요." + (f" {near}이 있어요." if near else "")
         if place.parking:
             return f"{name} 주차장 있어요." + (f" ({place.parking_note})" if place.parking_note else "")
-        return f"{name} 주차장은 없어요. 근처 공영주차장을 찾아봐야 해요."
+        return f"{name} 주차장은 없어요. " + (f"{near}이 있어요." if near else "근처 주차장을 찾아봐야 해요.")
     if topic == "fee":
         if place.fee is None:
             return f"{name} 입장료는 확인이 안 돼요."

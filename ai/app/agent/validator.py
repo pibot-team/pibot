@@ -9,6 +9,7 @@ from datetime import time
 from app.agent.kinds import is_meal
 from app.agent.rain import rain_warning
 from app.hours.calendar import HOURS_UNKNOWN, closure_on, hours_on
+from app.parking import nearby_text
 from app.schemas.itinerary import Day, TravelMode, Trip, Violation
 
 MARKET_CATEGORY = "시장"
@@ -139,9 +140,10 @@ def check_day(day: Day, rainy_hours: set[int] | None = None,
             ))
 
         if mode == "car" and place.parking is False:
+            near = nearby_text(place.lat, place.lng)
             violations.append(Violation(
                 type="no_parking", severity="warning", date=day.date, stop_id=stop.id,
-                message=f"{place.name}은(는) 주차장이 없음. 근처 주차장 확인 필요",
+                message=f"{place.name}은(는) 주차장이 없음. " + (f"{near} 있음" if near else "근처 주차장 확인 필요"),
             ))
 
     for i, leg in enumerate(day.legs[: len(day.stops) - 1]):
