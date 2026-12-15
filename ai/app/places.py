@@ -12,7 +12,7 @@ COLUMNS = ["id", "name", "lat", "lng", "category", "indoor", "hours", "closed_we
            "other_closures", "notices", "parking", "typical_stay_minutes", "fee", "visitjeju_tags", "image_url", "parking_text", "address"]
 # 문화시설·레포츠는 주차 칸이 비어 있어도 주차 요금 칸에 값이 있는 곳이 있다
 PARKING_FEE = "COALESCE(NULLIF(raw->'intro'->>'parkingfee', ''), raw->'intro'->>'parkingfeeleports')"
-QUERY = f"SELECT {', '.join(COLUMNS)}, {PARKING_FEE} FROM places"
+QUERY = f"SELECT {', '.join(COLUMNS)}, {PARKING_FEE}, fee_note FROM places"
 
 
 def https(url: str | None) -> str | None:
@@ -69,7 +69,7 @@ def needs_access_check(address: str | None, parking_text: str | None) -> bool:
 
 def _row(r: tuple) -> Place:
     (pid, name, lat, lng, category, indoor, hours, weekly, other, notices,
-     parking, stay, fee, tags, image_url, parking_text, address, parking_fee) = r
+     parking, stay, fee, tags, image_url, parking_text, address, parking_fee, fee_note) = r
     parsed, note = parse_parking(parking_text) if parking_text else parking_from_fee(parking_fee)
     return Place(
         id=pid, name=name, lat=lat, lng=lng, category=category, indoor=indoor,
@@ -77,7 +77,7 @@ def _row(r: tuple) -> Place:
         closed_weekdays=list(weekly) if weekly is not None else None,
         other_closures=list(other), notices=[Notice.model_validate(n) for n in notices],
         parking=parking if parking is not None else parsed, parking_note=note,
-        typical_stay_minutes=stay, fee=fee, tags=split_tags(tags), source="tourapi",
+        typical_stay_minutes=stay, fee=fee, fee_note=fee_note, tags=split_tags(tags), source="tourapi",
         image_url=https(image_url), access_check=needs_access_check(address, parking_text),
     )
 

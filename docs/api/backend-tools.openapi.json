@@ -745,6 +745,17 @@
             ],
             "title": "Fee"
           },
+          "fee_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Note"
+          },
           "tags": {
             "items": {
               "type": "string"
@@ -910,6 +921,17 @@
               }
             ],
             "title": "Fee"
+          },
+          "fee_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Note"
           },
           "tags": {
             "items": {

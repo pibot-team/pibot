@@ -34,7 +34,10 @@ class Place(BaseModel):
     # 주차 원문에 붙은 안내 (예: "요금 (무료)", "소형 40대"). 답할 때 그대로 보여 준다
     parking_note: str | None = None
     typical_stay_minutes: int | None = None
+    # 어른 한 명 입장료. 0 이면 무료, None 이면 미확인
     fee: int | None = None
+    # 대상별 요금이나 덧붙는 안내 (예: "성인 2,000원, 청소년·어린이 1,000원", "체험료 별도")
+    fee_note: str | None = None
     tags: list[str] = Field(default_factory=list)
     source: str | None = None
     # 좌표가 도로에서 멀 수 있어 입구·주차 확인이 필요한 곳 (산 번지에 주차 불가). 재계획 새 후보로는 안 쓴다

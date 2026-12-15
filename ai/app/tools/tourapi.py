@@ -83,6 +83,18 @@ async def detail_intro(content_id: str, content_type_id: int) -> dict:
     return await _get("detailIntro2", contentId=content_id, contentTypeId=content_type_id)
 
 
+async def detail_info(content_id: str, content_type_id: int) -> dict[str, str]:
+    """반복 정보(입장료, 화장실, 주차요금 등)를 항목 이름 -> 원문으로. 관광지 입장료는 여기에만 있다."""
+    res = await _get("detailInfo2", contentId=content_id, contentTypeId=content_type_id)
+    out: dict[str, str] = {}
+    for it in items_of(res):
+        # "입 장 료" 처럼 띄어 쓴 이름이 있다
+        name, text = "".join((it.get("infoname") or "").split()), clean_text(it.get("infotext"))
+        if name and text:
+            out[name] = f"{out[name]}\n{text}" if name in out else text
+    return out
+
+
 def clean_text(value: str | None) -> str | None:
     """<br> 을 줄바꿈으로, 나머지 태그는 지운다. 빈 값은 None."""
     if not value:
@@ -100,11 +112,11 @@ def _modified_at(value: str | None) -> dt.datetime | None:
     return dt.datetime.strptime(value, "%Y%m%d%H%M%S").replace(tzinfo=KST)
 
 
-def place_row(item: dict, common: dict | None, intro: dict | None) -> dict:
+def place_row(item: dict, common: dict | None, intro: dict | None, info: dict | None = None) -> dict:
     """목록·공통·소개 응답을 places 테이블 한 줄로. 파싱 값은 아직 채우지 않는다."""
     type_id = int(item["contenttypeid"])
     fields = INTRO_FIELDS[type_id]
-    intro = intro or {}
+    intro, info = intro or {}, info or {}
 
     def pick(key: str) -> str | None:
         name = fields[key]
@@ -124,7 +136,7 @@ def place_row(item: dict, common: dict | None, intro: dict | None) -> dict:
         "hours_text": pick("hours"),
         "rest_text": pick("rest"),
         "parking_text": pick("parking"),
-        "fee_text": pick("fee"),
-        "raw": {"list": item, "common": common, "intro": intro or None},
+        "fee_text": pick("fee") or info.get("입장료"),
+        "raw": {"list": item, "common": common, "intro": intro or None, "info": info or None},
         "source_modified_at": _modified_at(item.get("modifiedtime")),
     }
