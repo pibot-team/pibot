@@ -1,4 +1,4 @@
-# places, place_search 만 여기서 관리한다. Spring 쪽 테이블은 Flyway 가 맡는다.
+# places, place_search, parking_lots 만 여기서 관리한다. Spring 쪽 테이블은 Flyway 가 맡는다.
 
 from alembic import context
 from sqlalchemy import create_engine
