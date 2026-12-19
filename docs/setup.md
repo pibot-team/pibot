@@ -73,6 +73,17 @@ python ../data/scripts/collect_tourapi.py
 
 결과는 `data/raw/jeju_places.json`에 저장되고, 필드별 빈 값 비율이 출력된다.
 
+## 입장료 넣기
+
+관광지 입장료는 TourAPI 반복 정보(`detailInfo2`)에만 있다. 목록을 받은 뒤:
+
+```bash
+cd ai
+python ../data/scripts/collect_info.py     # 관광지 원문. 한도에 걸리면 다시 돌리면 이어서 받는다
+python ../data/scripts/build_places.py
+python ../data/scripts/parse_fees.py       # "무료"는 규칙, 나머지는 Claude Haiku (180곳쯤에 약 0.05달러)
+```
+
 ## 공영주차장 넣기
 
 공공데이터포털에서 "전국주차장정보표준데이터" 활용신청을 한 뒤:

@@ -385,9 +385,14 @@ def answer(place: Place | None, topic: Topic, date: dt.date) -> str:
             return f"{name} 주차장 있어요." + (f" ({place.parking_note})" if place.parking_note else "")
         return f"{name} 주차장은 없어요. " + (f"{near}이 있어요." if near else "근처 주차장을 찾아봐야 해요.")
     if topic == "fee":
+        check = "바뀌었을 수 있으니 가기 전에 확인해 주세요."
+        if place.fee == 0:
+            return f"{name} 입장료는 무료예요." + (f" ({place.fee_note})" if place.fee_note else "")
         if place.fee is None:
-            return f"{name} 입장료는 확인이 안 돼요."
-        return f"{name} 입장료는 무료예요." if place.fee == 0 else f"{name} 입장료는 {place.fee:,}원이에요."
+            # 입장료는 모르고 체험·이용 요금만 아는 곳
+            return (f"{name} 이용 요금은 {place.fee_note}이에요. {check}" if place.fee_note
+                    else f"{name} 입장료는 확인이 안 돼요.")
+        return f"{name} 입장료는 {place.fee_note or f'{place.fee:,}원'}이에요. {check}"
     return "그건 아직 제가 확인할 수 없어요. 영업시간, 주차, 입장료는 물어보시면 알려 드릴게요."
 
 

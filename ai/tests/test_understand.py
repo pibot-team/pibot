@@ -174,7 +174,8 @@ def test_question_there_means_current_or_next(trip):
 
 
 def test_question_fee(trip):
-    assert ask("아르떼뮤지엄 입장료 얼마야", trip).answer == "아르떼뮤지엄 제주 입장료는 17,000원이에요."
+    assert ask("아르떼뮤지엄 입장료 얼마야", trip).answer == (
+        "아르떼뮤지엄 제주 입장료는 17,000원이에요. 바뀌었을 수 있으니 가기 전에 확인해 주세요.")
 
 
 def test_answers_never_guess():

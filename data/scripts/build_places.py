@@ -4,10 +4,12 @@
     cd ai && python ../data/scripts/build_places.py
 
 필요한 파일 (data/raw/): tour_list.json, tour_intro.json, tour_overview.json, visitjeju.json
+입장료는 tour_info.json (collect_info.py). 없으면 비워 두지 않고 멈춘다
 같은 장소는 이름이 같거나 한쪽이 다른 쪽에 들어가고, 거리 150m 이내, 종류가 맞을 때로 본다.
 합친 장소는 TourAPI 의 영업시간·주차 등에 비짓제주 소개글·태그를 붙인다.
 이미 있는 장소는 덮어쓴다. id 는 DB 가 붙이고, 파싱해 둔 영업시간 칸은 건드리지 않는다.
 영업시간·휴무 원문이 바뀐 곳은 parsed_by 를 비워서 parse_places.py 가 다시 파싱하게 한다.
+입장료 원문이 바뀐 곳은 정리한 값을 지워서 parse_fees.py 가 다시 정리하게 한다.
 여러 번 돌려도 결과가 같다.
 """
 
@@ -46,7 +48,11 @@ VJ_COLUMNS = [
 REPARSE = """
     parsed_by = CASE WHEN places.hours_text IS DISTINCT FROM EXCLUDED.hours_text
                        OR places.rest_text IS DISTINCT FROM EXCLUDED.rest_text
-                     THEN NULL ELSE places.parsed_by END,"""
+                     THEN NULL ELSE places.parsed_by END,
+    fee_parsed_by = CASE WHEN places.fee_text IS DISTINCT FROM EXCLUDED.fee_text
+                         THEN NULL ELSE places.fee_parsed_by END,
+    fee = CASE WHEN places.fee_text IS DISTINCT FROM EXCLUDED.fee_text THEN NULL ELSE places.fee END,
+    fee_note = CASE WHEN places.fee_text IS DISTINCT FROM EXCLUDED.fee_text THEN NULL ELSE places.fee_note END,"""
 
 
 def upsert_sql(columns: list[str], key: str) -> str:
@@ -111,6 +117,7 @@ def build_rows() -> tuple[list[dict], list[dict], int]:
     tour = json.loads((RAW / "tour_list.json").read_text(encoding="utf-8"))
     intros = json.loads((RAW / "tour_intro.json").read_text(encoding="utf-8"))
     overviews = json.loads((RAW / "tour_overview.json").read_text(encoding="utf-8"))
+    infos = json.loads((RAW / "tour_info.json").read_text(encoding="utf-8"))
     vj_all = json.loads((RAW / "visitjeju.json").read_text(encoding="utf-8"))
     # 좌표가 없으면 이동시간을 못 구하고 칸도 NOT NULL 이라 넣지 않는다
     vj = [v for v in vj_all if v["lat"] is not None and v["lng"] is not None]
@@ -121,7 +128,7 @@ def build_rows() -> tuple[list[dict], list[dict], int]:
     for item in tour:
         cid = item["contentid"]
         v = vj_by_id.get(linked.get(cid))
-        row = place_row(item, {"overview": overviews.get(cid)}, intros.get(cid))
+        row = place_row(item, {"overview": overviews.get(cid)}, intros.get(cid), infos.get(cid))
         row["overview"] = row["overview"] or (v["intro"] if v else None)
         row["visitjeju_id"] = v["id"] if v else None
         row["visitjeju_tags"] = tags_of(v)
