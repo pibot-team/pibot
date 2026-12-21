@@ -84,6 +84,17 @@ python ../data/scripts/build_places.py
 python ../data/scripts/parse_fees.py       # "무료"는 규칙, 나머지는 Claude Haiku (180곳쯤에 약 0.05달러)
 ```
 
+## 같은 장소 합치기
+
+비짓제주 좌표가 틀리게 찍힌 곳이 있어서, 이름이 같고 주소가 겹치면 거리와 상관없이 한 장소로 합친다. 비짓제주 주소를 먼저 붙인다:
+
+```bash
+cd ai
+python ../data/scripts/collect_vj_address.py   # visitjeju.json 에 주소 칸을 더한다
+python ../data/scripts/build_places.py         # 합쳐진 비짓제주 행은 지운다
+python scripts/reindex_places.py               # 합쳐진 곳은 소개글이 붙어서 다시 색인
+```
+
 ## 공영주차장 넣기
 
 공공데이터포털에서 "전국주차장정보표준데이터" 활용신청을 한 뒤:

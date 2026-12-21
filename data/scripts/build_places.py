@@ -4,8 +4,11 @@
     cd ai && python ../data/scripts/build_places.py
 
 필요한 파일 (data/raw/): tour_list.json, tour_intro.json, tour_overview.json, visitjeju.json
+비짓제주 주소는 collect_vj_address.py 로 붙여 둔다.
 입장료는 tour_info.json (collect_info.py). 없으면 비워 두지 않고 멈춘다
 같은 장소는 이름이 같거나 한쪽이 다른 쪽에 들어가고, 거리 150m 이내, 종류가 맞을 때로 본다.
+비짓제주 좌표가 틀린 곳이 있어서, 이름이 똑같고 주소(도로명+번호나 동리+번지)가 겹치면 거리와 상관없이 같은 곳으로 본다.
+좌표는 TourAPI 것을 쓴다. 전에 따로 넣었던 비짓제주 장소가 합쳐지면 그 행은 지운다.
 합친 장소는 TourAPI 의 영업시간·주차 등에 비짓제주 소개글·태그를 붙인다.
 이미 있는 장소는 덮어쓴다. id 는 DB 가 붙이고, 파싱해 둔 영업시간 칸은 건드리지 않는다.
 영업시간·휴무 원문이 바뀐 곳은 parsed_by 를 비워서 parse_places.py 가 다시 파싱하게 한다.
@@ -40,7 +43,7 @@ TOUR_COLUMNS = [
     "visitjeju_tags", "visitjeju_intro", "raw", "source_modified_at",
 ]
 VJ_COLUMNS = [
-    "visitjeju_id", "name", "category", "lat", "lng", "overview", "visitjeju_tags",
+    "visitjeju_id", "name", "category", "lat", "lng", "address", "overview", "visitjeju_tags",
     "visitjeju_intro", "raw",
 ]
 
@@ -68,6 +71,18 @@ ON CONFLICT ({key}) DO UPDATE SET{reparse}
 
 def norm(s: str) -> str:
     return re.sub(r"[^0-9a-z가-힣]", "", s.lower())
+
+
+def addr_keys(addr: str | None) -> set[str]:
+    """주소에서 "OO로 12", "OO리 345-6" 같은 조각만 뽑는다. 표기가 달라도 같은 곳을 찾으려고."""
+    if not addr:
+        return set()
+    keys = set()
+    for road, num in re.findall(r"([가-힣0-9·.]+(?:로|길))\s*(\d+(?:-\d+)?)(?!\d*(?:번길|길))", addr):
+        keys.add(f"{road} {num}")
+    for town, num in re.findall(r"([가-힣0-9]+(?:동|리))\s*(산?\s*\d+(?:-\d+)?)(?![\d층호])", addr):
+        keys.add(f"{town} {num.replace(' ', '')}")
+    return keys
 
 
 def meters(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -99,7 +114,19 @@ def match(tour: list[dict], vj: list[dict]) -> dict[str, str]:
                     exact = nt == nv
                     similar = min(len(nt), len(nv)) >= 3 and (nt in nv or nv in nt)
                     if exact or similar:
-                        pairs.append((not exact, dist, t["contentid"], v["id"]))
+                        pairs.append((0 if exact else 1, dist, t["contentid"], v["id"]))
+
+    # 좌표가 멀어도 이름이 똑같고 주소가 겹치면 같은 곳. 카페가 관광지로 올라 있기도 해서 종류는 안 본다
+    by_name = defaultdict(list)
+    for t in tour:
+        by_name[norm(t["title"].replace("(제주)", ""))].append(t)
+    for v in vj:
+        vkeys = addr_keys(v.get("address")) | addr_keys(v.get("jibun"))
+        for t in by_name.get(norm(v["name"]), []) if vkeys else []:
+            tkeys = addr_keys(" ".join(filter(None, [t.get("addr1"), t.get("addr2")])))
+            if vkeys & tkeys:
+                dist = meters((v["lat"], v["lng"]), (float(t["mapy"]), float(t["mapx"])))
+                pairs.append((2, dist, t["contentid"], v["id"]))
 
     linked, used_vj = {}, set()
     for _, _, tour_id, vj_id in sorted(pairs):
@@ -141,7 +168,7 @@ def build_rows() -> tuple[list[dict], list[dict], int]:
     vj_rows = [
         {
             "visitjeju_id": v["id"], "name": v["name"], "category": v["category"],
-            "lat": v["lat"], "lng": v["lng"], "overview": v["intro"],
+            "lat": v["lat"], "lng": v["lng"], "address": v.get("address"), "overview": v["intro"],
             "visitjeju_tags": tags_of(v), "visitjeju_intro": v["intro"],
             "raw": {"visitjeju": v},
         }
@@ -156,7 +183,13 @@ def main(dry_run: bool) -> None:
     print(f"TourAPI {len(tour_rows)}곳 (비짓제주와 합침 {merged}곳), 비짓제주만 {len(vj_rows)}곳, 좌표 없어 뺀 곳 {no_coord}곳")
     if dry_run:
         return
+    linked_vj = [r["visitjeju_id"] for r in tour_rows if r["visitjeju_id"]]
     with psycopg.connect(settings.database_url) as conn:
+        # 따로 있던 비짓제주 행이 TourAPI 장소에 합쳐졌으면 지운다 (visitjeju_id 가 겹치지 않게 먼저)
+        gone = conn.execute(
+            "DELETE FROM places WHERE tourapi_id IS NULL AND visitjeju_id = ANY(%s) RETURNING id", (linked_vj,)
+        ).fetchall()
+        print(f"합쳐져서 지운 비짓제주 행 {len(gone)}곳")
         for row in tour_rows:
             conn.execute(upsert_sql(TOUR_COLUMNS, "tourapi_id"), row | {"raw": Jsonb(row["raw"])})
         for row in vj_rows:
