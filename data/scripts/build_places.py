@@ -140,14 +140,16 @@ def tags_of(v: dict | None) -> list[str]:
     return [x.strip() for x in v["tag"].split(",") if x.strip()] if v and v.get("tag") else []
 
 
-def build_rows() -> tuple[list[dict], list[dict], int]:
+def build_rows() -> tuple[list[dict], list[dict], list[str]]:
     tour = json.loads((RAW / "tour_list.json").read_text(encoding="utf-8"))
     intros = json.loads((RAW / "tour_intro.json").read_text(encoding="utf-8"))
     overviews = json.loads((RAW / "tour_overview.json").read_text(encoding="utf-8"))
     infos = json.loads((RAW / "tour_info.json").read_text(encoding="utf-8"))
     vj_all = json.loads((RAW / "visitjeju.json").read_text(encoding="utf-8"))
-    # 좌표가 없으면 이동시간을 못 구하고 칸도 NOT NULL 이라 넣지 않는다
+    # 좌표가 없으면 이동시간을 못 구하고 칸도 NOT NULL 이라 넣지 않는다.
+    # 0,0 으로 온 곳도 있다. 다만 주소로는 TourAPI 장소와 합칠 수 있어서 짝 찾기에는 쓴다
     vj = [v for v in vj_all if v["lat"] is not None and v["lng"] is not None]
+    no_coord = [v["id"] for v in vj_all if not v["lat"] or not v["lng"]]
     vj_by_id = {v["id"]: v for v in vj}
     linked = match(tour, vj)
 
@@ -172,15 +174,15 @@ def build_rows() -> tuple[list[dict], list[dict], int]:
             "visitjeju_tags": tags_of(v), "visitjeju_intro": v["intro"],
             "raw": {"visitjeju": v},
         }
-        for v in vj if v["id"] in only
+        for v in vj if v["id"] in only and v["id"] not in no_coord
     ]
-    return tour_rows, vj_rows, len(vj_all) - len(vj)
+    return tour_rows, vj_rows, no_coord
 
 
 def main(dry_run: bool) -> None:
     tour_rows, vj_rows, no_coord = build_rows()
     merged = sum(1 for r in tour_rows if r["visitjeju_id"])
-    print(f"TourAPI {len(tour_rows)}곳 (비짓제주와 합침 {merged}곳), 비짓제주만 {len(vj_rows)}곳, 좌표 없어 뺀 곳 {no_coord}곳")
+    print(f"TourAPI {len(tour_rows)}곳 (비짓제주와 합침 {merged}곳), 비짓제주만 {len(vj_rows)}곳, 좌표 없어 뺀 곳 {len(no_coord)}곳")
     if dry_run:
         return
     linked_vj = [r["visitjeju_id"] for r in tour_rows if r["visitjeju_id"]]
@@ -190,6 +192,10 @@ def main(dry_run: bool) -> None:
             "DELETE FROM places WHERE tourapi_id IS NULL AND visitjeju_id = ANY(%s) RETURNING id", (linked_vj,)
         ).fetchall()
         print(f"합쳐져서 지운 비짓제주 행 {len(gone)}곳")
+        gone = conn.execute(
+            "DELETE FROM places WHERE tourapi_id IS NULL AND visitjeju_id = ANY(%s) RETURNING name", (no_coord,)
+        ).fetchall()
+        print(f"좌표가 없어 지운 비짓제주 행 {len(gone)}곳 {[r[0] for r in gone]}")
         for row in tour_rows:
             conn.execute(upsert_sql(TOUR_COLUMNS, "tourapi_id"), row | {"raw": Jsonb(row["raw"])})
         for row in vj_rows:
