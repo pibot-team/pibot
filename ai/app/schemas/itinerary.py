@@ -79,7 +79,6 @@ class Trip(BaseModel):
     start_date: dt.date
     end_date: dt.date
     mode: TravelMode = "car"
-    budget: int | None = None
     days: list[Day]
 
 
@@ -89,7 +88,6 @@ ViolationType = Literal[
     "hours_unknown",
     "travel_time",
     "rain_outdoor",
-    "budget",
     "invalid_time",
     "missing_meal",
     "no_parking",

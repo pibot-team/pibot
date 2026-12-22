@@ -77,8 +77,6 @@ def prompt(req: dict) -> str:
         f"- 좋아하는 것: {', '.join(req['preferences']) or '없음'}",
         "- 이동: 렌터카, 9시 30분쯤 출발",
     ]
-    if req.get("budget"):
-        lines.append(f"- 입장료·이용료 예산: 1인 총 {req['budget']:,}원 (식비 제외)")
     for side, hours in (req.get("rain") or {}).items():
         lines.append(f"- 비 예보: 매일 {min(hours)}시~{max(hours) + 1}시 {SIDE[side]}")
     lines += [
@@ -187,8 +185,7 @@ def baseline_trip(req: dict, run: dict, by_id: dict[str, Place], matches: dict) 
             stops.append(Stop(id=f"{i}-{len(stops)}", place=place, start=_time(s["start"]),
                               end=_time(s["end"]), cost=place.fee or 0))
         days.append(Day(date=dt.date.fromisoformat(day["date"]), stops=stops))
-    trip = Trip(region="jeju", start_date=req["start_date"], end_date=req["end_date"],
-                budget=req.get("budget"), days=days)
+    trip = Trip(region="jeju", start_date=req["start_date"], end_date=req["end_date"], days=days)
     return trip, total, unknown
 
 
@@ -307,7 +304,6 @@ def summarize(results: list[dict]) -> dict:
         "stops_per_day": round(stops / days, 2) if days else None,
         "thin_days": sum(r["thin_days"] for r in results),
         "unverified_rate": round(sum(r["unknown"] for r in results) / max(1, sum(r["total"] for r in results)), 3),
-        "over_budget": sum(r["over_budget"] for r in results),
         "errors_by_type": dict(errors.most_common()), "warnings_by_type": dict(warnings.most_common()),
     }
 
@@ -319,7 +315,6 @@ def one(trip: Trip, violations: list, total: int, unknown: int) -> dict:
         "stops": sum(len(d.stops) for d in trip.days),
         "thin_days": sum(len(d.stops) <= 2 for d in trip.days),
         "total": total, "unknown": unknown,
-        "over_budget": int(any(v.type == "budget" for v in violations)),
         "errors": Counter(v.type for v in violations if v.severity == "error"),
         "warnings": Counter(v.type for v in violations if v.severity == "warning"),
     }
@@ -392,8 +387,7 @@ def score(requests: list[dict], places: tuple[Place, ...], travel: str) -> None:
     for name in ("llm_only", "agent"):
         s = result[name]
         print(f"\n[{name}] {s['runs']}회  위반률 {s['violation_rate']}  ({s['days_with_error']}/{s['days']}일)"
-              f"  하루 {s['stops_per_day']}곳  2곳 이하 날 {s['thin_days']}  확인 불가 {s['unverified_rate']}"
-              f"  예산 초과 {s['over_budget']}")
+              f"  하루 {s['stops_per_day']}곳  2곳 이하 날 {s['thin_days']}  확인 불가 {s['unverified_rate']}")
         print(f"  오류 {s['errors_by_type']}")
         print(f"  경고 {s['warnings_by_type']}")
     print(f"\nwrote {out.relative_to(ROOT)}")

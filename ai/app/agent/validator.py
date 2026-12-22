@@ -179,12 +179,4 @@ def check_trip(trip: Trip, rainy_hours_by_date: dict | None = None) -> list[Viol
     for day in trip.days:
         violations += check_day(day, rainy_hours_by_date.get(day.date), trip.mode)
 
-    if trip.budget is not None:
-        total = sum(stop.cost for day in trip.days for stop in day.stops)
-        if total > trip.budget:
-            violations.append(Violation(
-                type="budget",
-                message=f"예산 {trip.budget:,}원 초과 (합계 {total:,}원)",
-            ))
-
     return violations
