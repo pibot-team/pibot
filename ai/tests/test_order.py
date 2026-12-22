@@ -47,6 +47,16 @@ def test_meal_waits_for_lunch_time():
     assert day.stops[0].start == LUNCH_FROM
 
 
+def test_sight_waits_out_break_time():
+    from app.hours.model import Break, Hours, HoursRule
+    sights, _ = sights_and_meal()
+    rule = HoursRule(open=T(9), close=T(20), breaks=[Break(start=T(10), end=T(12))])
+    sight = sights[0].model_copy(update={"hours": Hours(status="known", rules=[rule]), "closed_weekdays": []})
+    day, skipped = arrange_in_order(MockToolbox(), DAY, T(10, 30), [sight])
+    assert not skipped
+    assert day.stops[0].start == T(12)
+
+
 def test_meal_too_late_is_skipped_with_reason():
     _, meal = sights_and_meal()
     day, skipped = arrange_in_order(MockToolbox(), DAY, T(14), [meal.model_copy(update={"hours": None})])

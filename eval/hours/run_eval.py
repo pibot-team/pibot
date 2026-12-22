@@ -39,9 +39,14 @@ def gold(row: dict) -> ParsedPlace:
     )
 
 
+def _no_breaks(hours):
+    # 정답은 브레이크타임을 넣기 전에 만들어서 비교에서 뺀다
+    return hours.model_copy(update={"rules": [r.model_copy(update={"breaks": []}) for r in hours.rules]})
+
+
 def compare(pred: ParsedPlace, ans: ParsedPlace) -> dict[str, bool]:
     return {
-        "hours": pred.hours == ans.hours,
+        "hours": _no_breaks(pred.hours) == ans.hours,
         "weekly": pred.closures.weekly == ans.closures.weekly,
         "other": sorted(pred.closures.other) == sorted(ans.closures.other),
         "notices": sorted(n.type for n in pred.notices) == sorted(n.type for n in ans.notices),

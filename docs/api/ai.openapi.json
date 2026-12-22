@@ -392,6 +392,27 @@
   },
   "components": {
     "schemas": {
+      "Break": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "time",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "time",
+            "title": "End"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "Break",
+        "description": "브레이크타임·휴게·준비시간. 이 사이에는 영업하지 않는다."
+      },
       "ChatTurn": {
         "properties": {
           "role": {
@@ -664,6 +685,13 @@
               }
             ],
             "title": "Last Entry"
+          },
+          "breaks": {
+            "items": {
+              "$ref": "#/components/schemas/Break"
+            },
+            "type": "array",
+            "title": "Breaks"
           }
         },
         "type": "object",

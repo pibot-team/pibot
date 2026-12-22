@@ -50,6 +50,44 @@ def test_hours_last_order_and_break_time():
 def test_hours_break_in_parentheses_keeps_main_range():
     hours, _ = rules.parse_hours("09:00~18:00(휴게시간 17:50~17:55)")
     assert [(r.open, r.close) for r in hours.rules] == [(t("09:00"), t("18:00"))]
+    assert [(b.start, b.end) for b in hours.rules[0].breaks] == [(t("17:50"), t("17:55"))]
+
+
+def test_hours_break_time_is_kept():
+    hours, _ = rules.parse_hours("11:00~19:3014:00~17:00 준비시간18:30 주문 마감")
+    assert [(b.start, b.end) for b in hours.rules[0].breaks] == [(t("14:00"), t("17:00"))]
+
+
+def test_break_before_hours_goes_to_next_rule():
+    hours, _ = rules.parse_hours("브레이크타임 15:00~17:00 / 영업 11:00~21:00")
+    assert hours.rules[0].open == t("11:00")
+    assert [(b.start, b.end) for b in hours.rules[0].breaks] == [(t("15:00"), t("17:00"))]
+
+
+@pytest.mark.parametrize("text, hours, pause", [
+    # 붙어 쓴 "브레이크타임"은 뒤 시간 이름이다
+    ("11:00~21:00브레이크타임 15:30~17:00", ("11:00", "21:00"), ("15:30", "17:00")),
+    ("10:00~18:00 브레이크타임: 15:00~16:00", ("10:00", "18:00"), ("15:00", "16:00")),
+    ("11:00~익일 02:00- 준비시간 14:00~17:00", ("11:00", "02:00"), ("14:00", "17:00")),
+])
+def test_break_word_names_next_range(text, hours, pause):
+    parsed, ok = rules.parse_hours(text)
+    assert ok
+    rule = parsed.rules[0]
+    assert (rule.open, rule.close) == (t(hours[0]), t(hours[1]))
+    assert [(b.start, b.end) for b in rule.breaks] == [(t(pause[0]), t(pause[1]))]
+
+
+def test_day_hours_closed_during_break():
+    from app.hours.calendar import hours_on
+    from app.hours.model import Break, Hours, HoursRule
+    rule = HoursRule(open=t("11:00"), close=t("21:00"), breaks=[Break(start=t("15:00"), end=t("17:00"))])
+    today = hours_on(Hours(status="known", rules=[rule]), dt.date(2026, 11, 3))
+    assert today.contains(t("12:00"), t("13:00"))
+    assert not today.contains(t("14:30"), t("15:30"))  # 브레이크 시작에 걸침
+    assert not today.contains(t("16:00"), t("16:00"))  # 브레이크 중 한 시각
+    assert today.contains(t("14:00"), t("15:00"))  # 브레이크 시작 전에 끝남
+    assert today.contains(t("17:00"), t("18:00"))
 
 
 def test_hours_by_season():
@@ -99,6 +137,17 @@ def test_llm_output_with_times_from_text():
     assert parsed.hours.rules[0].open == t("09:00")
     assert parsed.closures.weekly == [0]
     assert parsed.notices[0].type == "날씨"
+
+
+def test_llm_break_kept_only_when_in_text():
+    from app.hours.llm import to_parsed
+    rule = {"months": None, "weekdays": None, "open": "11:00", "close": "21:00", "last_entry": None}
+    out = _llm_out(rules=[rule | {"breaks": [{"start": "15:00", "end": "17:00"}]}])
+    parsed = to_parsed(out, "11:00~21:00 (브레이크타임 15:00~17:00)")
+    assert [(b.start, b.end) for b in parsed.hours.rules[0].breaks] == [(t("15:00"), t("17:00"))]
+    # 원문에 없는 브레이크타임은 버리고 영업시간은 살린다
+    parsed = to_parsed(out, "11:00~21:00")
+    assert parsed.hours.status == "known" and parsed.hours.rules[0].breaks == []
 
 
 def test_llm_made_up_time_becomes_unknown():

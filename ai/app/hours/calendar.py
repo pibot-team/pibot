@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 
 from app.hours import holidays
-from app.hours.model import WEEKDAYS, Hours
+from app.hours.model import WEEKDAYS, Break, Hours
 
 ALL_DAY = (dt.time(0, 0), dt.time(23, 59))
 # 검색·추천·일정 검사에서 같은 문구로 쓴다
@@ -20,11 +20,23 @@ class DayHours:
     open: dt.time
     close: dt.time
     last_entry: dt.time | None = None
+    breaks: tuple[Break, ...] = ()
 
     def contains(self, start: dt.time, end: dt.time) -> bool:
+        """그 시간 내내 영업하는지. 브레이크타임에 걸치면 아니다."""
         if self.close <= self.open:  # 자정을 넘긴다
-            return start >= self.open or end <= self.close
-        return self.open <= start and end <= self.close
+            inside = start >= self.open or end <= self.close
+        else:
+            inside = self.open <= start and end <= self.close
+        return inside and self.break_at(start, end) is None
+
+    def break_at(self, start: dt.time, end: dt.time) -> Break | None:
+        """방문 시간과 겹치는 브레이크타임. 한 시각만 볼 때는 start == end."""
+        for b in self.breaks:
+            hit = b.start <= start < b.end if start == end else start < b.end and b.start < end
+            if hit:
+                return b
+        return None
 
     def too_late(self, arrive: dt.time) -> bool:
         """입장·주문 마감 뒤 도착인지. 마감이 자정을 넘기면 (예: 11:00 열고 00:30 마감) 낮 도착은 괜찮다."""
@@ -57,7 +69,7 @@ def hours_on(hours: Hours | None, day: dt.date) -> DayHours | None | bool:
         return False
     # 조건이 더 자세한 규칙을 먼저
     rule = max(matches, key=lambda r: (r.months is not None) + (r.weekdays is not None))
-    return DayHours(rule.open, rule.close, rule.last_entry)
+    return DayHours(rule.open, rule.close, rule.last_entry, tuple(rule.breaks))
 
 
 def _nth_weekday(day: dt.date) -> tuple[int, bool]:
