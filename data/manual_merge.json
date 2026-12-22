@@ -1,0 +1,522 @@
+{
+ "note": "자동 규칙으로 못 찾는 같은 장소. build_places.py 가 먼저 반영한다 (2026-12 사람이 확인)",
+ "merge": [
+  {
+   "tourapi_id": "126446",
+   "visitjeju_id": "CNTS_000000000018432",
+   "name": "가파도"
+  },
+  {
+   "tourapi_id": "635593",
+   "visitjeju_id": "CNTS_000000000022474",
+   "name": "갈중이(천연염색체험)"
+  },
+  {
+   "tourapi_id": "1889809",
+   "visitjeju_id": "CONT_000000000500027",
+   "name": "개오리오름"
+  },
+  {
+   "tourapi_id": "636266",
+   "visitjeju_id": "CONT_000000000500034",
+   "name": "거문오름"
+  },
+  {
+   "tourapi_id": "2904549",
+   "visitjeju_id": "CNTS_200000000012471",
+   "name": "고요산책"
+  },
+  {
+   "tourapi_id": "127870",
+   "visitjeju_id": "CONT_000000000500056",
+   "name": "곽지해수욕장"
+  },
+  {
+   "tourapi_id": "2738659",
+   "visitjeju_id": "CNTS_000000000021461",
+   "name": "구엄포구"
+  },
+  {
+   "tourapi_id": "1945768",
+   "visitjeju_id": "CONT_000000000500068",
+   "name": "군산오름"
+  },
+  {
+   "tourapi_id": "1556005",
+   "visitjeju_id": "CONT_000000000500076",
+   "name": "그리스신화박물관"
+  },
+  {
+   "tourapi_id": "2946074",
+   "visitjeju_id": "CNTS_000000000020961",
+   "name": "금능포구"
+  },
+  {
+   "tourapi_id": "2781326",
+   "visitjeju_id": "CNTS_000000000021390",
+   "name": "김녕항"
+  },
+  {
+   "tourapi_id": "129400",
+   "visitjeju_id": "CONT_000000000500083",
+   "name": "김녕해수욕장"
+  },
+  {
+   "tourapi_id": "1928421",
+   "visitjeju_id": "CONT_000000000500121",
+   "name": "다려도"
+  },
+  {
+   "tourapi_id": "2851913",
+   "visitjeju_id": "CNTS_300000000013225",
+   "name": "단소"
+  },
+  {
+   "tourapi_id": "2738714",
+   "visitjeju_id": "CNTS_000000000021006",
+   "name": "대포포구"
+  },
+  {
+   "tourapi_id": "1906195",
+   "visitjeju_id": "CONT_000000000500156",
+   "name": "동백동산"
+  },
+  {
+   "tourapi_id": "3057219",
+   "visitjeju_id": "CONT_000000000500162",
+   "name": "두산봉"
+  },
+  {
+   "tourapi_id": "1890872",
+   "visitjeju_id": "CNTS_000000000018483",
+   "name": "뒤굽은이오름"
+  },
+  {
+   "tourapi_id": "3063420",
+   "visitjeju_id": "CNTS_300000000012831",
+   "name": "디앤디파트먼트"
+  },
+  {
+   "tourapi_id": "1883573",
+   "visitjeju_id": "CONT_000000000501225",
+   "name": "마돈"
+  },
+  {
+   "tourapi_id": "126450",
+   "visitjeju_id": "CONT_000000000500171",
+   "name": "마라도"
+  },
+  {
+   "tourapi_id": "126452",
+   "visitjeju_id": "CONT_000000000500182",
+   "name": "만장굴 (제주도 국가지질공원)"
+  },
+  {
+   "tourapi_id": "2469467",
+   "visitjeju_id": "CNTS_200000000007209",
+   "name": "맥파이 브루어리"
+  },
+  {
+   "tourapi_id": "2877847",
+   "visitjeju_id": "CNTS_200000000008356",
+   "name": "머문"
+  },
+  {
+   "tourapi_id": "1926601",
+   "visitjeju_id": "CONT_000000000500190",
+   "name": "모구리오름"
+  },
+  {
+   "tourapi_id": "2765223",
+   "visitjeju_id": "CONT_000000000500206",
+   "name": "미악산"
+  },
+  {
+   "tourapi_id": "2765227",
+   "visitjeju_id": "CNTS_000000000000982",
+   "name": "바리메오름"
+  },
+  {
+   "tourapi_id": "2796715",
+   "visitjeju_id": "CONT_000000000500241",
+   "name": "베릿네오름"
+  },
+  {
+   "tourapi_id": "2850113",
+   "visitjeju_id": "CNTS_300000000013074",
+   "name": "베케"
+  },
+  {
+   "tourapi_id": "134977",
+   "visitjeju_id": "CNTS_000000000001441",
+   "name": "보영반점"
+  },
+  {
+   "tourapi_id": "317558",
+   "visitjeju_id": "CONT_000000000500262",
+   "name": "불탑사(제주)"
+  },
+  {
+   "tourapi_id": "126454",
+   "visitjeju_id": "CONT_000000000500277",
+   "name": "사라봉공원"
+  },
+  {
+   "tourapi_id": "2414827",
+   "visitjeju_id": "CONT_000000000500281",
+   "name": "사려니숲길"
+  },
+  {
+   "tourapi_id": "1069322",
+   "visitjeju_id": "CNTS_000000000020236",
+   "name": "산지천"
+  },
+  {
+   "tourapi_id": "2746268",
+   "visitjeju_id": "CNTS_000000000021527",
+   "name": "삼다수숲길"
+  },
+  {
+   "tourapi_id": "127049",
+   "visitjeju_id": "CONT_000000000500297",
+   "name": "삼매봉"
+  },
+  {
+   "tourapi_id": "664081",
+   "visitjeju_id": "CNTS_000000000022696",
+   "name": "삼성혈해물탕"
+  },
+  {
+   "tourapi_id": "2765248",
+   "visitjeju_id": "CNTS_000000000021635",
+   "name": "삼양해안도로"
+  },
+  {
+   "tourapi_id": "2738734",
+   "visitjeju_id": "CNTS_000000000020676",
+   "name": "상효원수목원"
+  },
+  {
+   "tourapi_id": "1936039",
+   "visitjeju_id": "CONT_000000000500316",
+   "name": "서건도"
+  },
+  {
+   "tourapi_id": "1013258",
+   "visitjeju_id": "CONT_000000000500731",
+   "name": "서귀포매일올레시장"
+  },
+  {
+   "tourapi_id": "2836814",
+   "visitjeju_id": "CNTS_000000000018447",
+   "name": "서귀포칠십리시공원"
+  },
+  {
+   "tourapi_id": "2839783",
+   "visitjeju_id": "CNTS_200000000012707",
+   "name": "서서방숯불닭갈비 제주본점"
+  },
+  {
+   "tourapi_id": "2791450",
+   "visitjeju_id": "CNTS_000000000020983",
+   "name": "성산세화해안도로"
+  },
+  {
+   "tourapi_id": "126435",
+   "visitjeju_id": "CONT_000000000500349",
+   "name": "성산일출봉 [유네스코 세계자연유산]"
+  },
+  {
+   "tourapi_id": "3009659",
+   "visitjeju_id": "CNTS_000000000020288",
+   "name": "성읍녹차마을"
+  },
+  {
+   "tourapi_id": "3553979",
+   "visitjeju_id": "CNTS_200000000008034",
+   "name": "소라의성"
+  },
+  {
+   "tourapi_id": "1937744",
+   "visitjeju_id": "CNTS_000000000020422",
+   "name": "소심한 책방"
+  },
+  {
+   "tourapi_id": "2781401",
+   "visitjeju_id": "CNTS_000000000019986",
+   "name": "소천지"
+  },
+  {
+   "tourapi_id": "2759610",
+   "visitjeju_id": "CNTS_000000000022055",
+   "name": "손맛촌"
+  },
+  {
+   "tourapi_id": "126672",
+   "visitjeju_id": "CONT_000000000500378",
+   "name": "송악산"
+  },
+  {
+   "tourapi_id": "3013283",
+   "visitjeju_id": "CNTS_200000000014386",
+   "name": "송악산둘레길"
+  },
+  {
+   "tourapi_id": "3015608",
+   "visitjeju_id": "CNTS_200000000011917",
+   "name": "수망리 마흐니숲길"
+  },
+  {
+   "tourapi_id": "129276",
+   "visitjeju_id": "CONT_000000000500337",
+   "name": "숨도"
+  },
+  {
+   "tourapi_id": "3553902",
+   "visitjeju_id": "CNTS_000000000021510",
+   "name": "신산환해장성"
+  },
+  {
+   "tourapi_id": "126447",
+   "visitjeju_id": "CONT_000000000500400",
+   "name": "신양섭지해수욕장"
+  },
+  {
+   "tourapi_id": "3110802",
+   "visitjeju_id": "CNTS_300000000013338",
+   "name": "씬오브제주"
+  },
+  {
+   "tourapi_id": "2853471",
+   "visitjeju_id": "CNTS_300000000015715",
+   "name": "안도르"
+  },
+  {
+   "tourapi_id": "128640",
+   "visitjeju_id": "CONT_000000000500417",
+   "name": "알뜨르비행장 및 일본군 비행기 격납고"
+  },
+  {
+   "tourapi_id": "2791501",
+   "visitjeju_id": "CONT_000000000500425",
+   "name": "애월해안도로"
+  },
+  {
+   "tourapi_id": "127202",
+   "visitjeju_id": "CONT_000000000500429",
+   "name": "어승생"
+  },
+  {
+   "tourapi_id": "2662743",
+   "visitjeju_id": "CNTS_000000000021844",
+   "name": "엉덩물계곡"
+  },
+  {
+   "tourapi_id": "127052",
+   "visitjeju_id": "CONT_000000000500434",
+   "name": "엉또폭포"
+  },
+  {
+   "tourapi_id": "2738683",
+   "visitjeju_id": "CNTS_000000000021101",
+   "name": "연대포구"
+  },
+  {
+   "tourapi_id": "1926354",
+   "visitjeju_id": "CONT_000000000500454",
+   "name": "오백나한"
+  },
+  {
+   "tourapi_id": "127745",
+   "visitjeju_id": "CONT_000000000500472",
+   "name": "용연"
+  },
+  {
+   "tourapi_id": "2853621",
+   "visitjeju_id": "CNTS_200000000008492",
+   "name": "우무 본점"
+  },
+  {
+   "tourapi_id": "2740129",
+   "visitjeju_id": "CNTS_000000000019194",
+   "name": "위미항"
+  },
+  {
+   "tourapi_id": "1973369",
+   "visitjeju_id": "CNTS_000000000018435",
+   "name": "윗세오름"
+  },
+  {
+   "tourapi_id": "2740123",
+   "visitjeju_id": "CNTS_000000000022752",
+   "name": "이승이오름 (이승악)"
+  },
+  {
+   "tourapi_id": "2606611",
+   "visitjeju_id": "CNTS_200000000008153",
+   "name": "자연사랑미술관"
+  },
+  {
+   "tourapi_id": "2765268",
+   "visitjeju_id": "CNTS_000000000022005",
+   "name": "저지문화예술인마을"
+  },
+  {
+   "tourapi_id": "2763739",
+   "visitjeju_id": "CONT_000000000500061",
+   "name": "제주 교래자연휴양림"
+  },
+  {
+   "tourapi_id": "1672315",
+   "visitjeju_id": "CONT_000000000500103",
+   "name": "제주 노루생태관찰원"
+  },
+  {
+   "tourapi_id": "2741532",
+   "visitjeju_id": "CNTS_200000000013598",
+   "name": "제주 베스트힐 글램핑&펜션"
+  },
+  {
+   "tourapi_id": "127861",
+   "visitjeju_id": "CONT_000000000500285",
+   "name": "제주 서귀포 산방산"
+  },
+  {
+   "tourapi_id": "2800664",
+   "visitjeju_id": "CNTS_000000000000978",
+   "name": "제주 성산항"
+  },
+  {
+   "tourapi_id": "2708336",
+   "visitjeju_id": "CONT_000000000500741",
+   "name": "제주관광공사 중문면세점"
+  },
+  {
+   "tourapi_id": "2806115",
+   "visitjeju_id": "CNTS_000000000018468",
+   "name": "제주동백수목원"
+  },
+  {
+   "tourapi_id": "3371999",
+   "visitjeju_id": "CNTS_300000000012837",
+   "name": "제주동화마을"
+  },
+  {
+   "tourapi_id": "637212",
+   "visitjeju_id": "CONT_000000000500177",
+   "name": "제주마방목지"
+  },
+  {
+   "tourapi_id": "2904424",
+   "visitjeju_id": "CNTS_000000000020637",
+   "name": "제주명가두루치기"
+  },
+  {
+   "tourapi_id": "2554570",
+   "visitjeju_id": "CNTS_200000000007594",
+   "name": "제주샘주 양조장"
+  },
+  {
+   "tourapi_id": "127479",
+   "visitjeju_id": "CONT_000000000500570",
+   "name": "제주절물자연휴양림"
+  },
+  {
+   "tourapi_id": "2638441",
+   "visitjeju_id": "CNTS_000000000018480",
+   "name": "제주탐나라공화국"
+  },
+  {
+   "tourapi_id": "2791511",
+   "visitjeju_id": "CNTS_000000000022883",
+   "name": "제주항"
+  },
+  {
+   "tourapi_id": "4078062",
+   "visitjeju_id": "CNTS_000000000021520",
+   "name": "족은노꼬메오름"
+  },
+  {
+   "tourapi_id": "2779454",
+   "visitjeju_id": "CNTS_000000000018295",
+   "name": "종달리 수국길"
+  },
+  {
+   "tourapi_id": "127492",
+   "visitjeju_id": "CNTS_000000000018455",
+   "name": "중문관광단지"
+  },
+  {
+   "tourapi_id": "126444",
+   "visitjeju_id": "CONT_000000000500612",
+   "name": "차귀도"
+  },
+  {
+   "tourapi_id": "1895611",
+   "visitjeju_id": "CONT_000000000500616",
+   "name": "천아오름"
+  },
+  {
+   "tourapi_id": "129395",
+   "visitjeju_id": "CONT_000000000500040",
+   "name": "천지연 걸매생태공원"
+  },
+  {
+   "tourapi_id": "2837222",
+   "visitjeju_id": "CNTS_300000000013102",
+   "name": "코난해변"
+  },
+  {
+   "tourapi_id": "3559736",
+   "visitjeju_id": "CONT_000000000500655",
+   "name": "통오름"
+  },
+  {
+   "tourapi_id": "2704452",
+   "visitjeju_id": "CONT_000000000500668",
+   "name": "표선세화해안도로"
+  },
+  {
+   "tourapi_id": "128794",
+   "visitjeju_id": "CNTS_000000000001196",
+   "name": "표선해수욕장"
+  },
+  {
+   "tourapi_id": "2792599",
+   "visitjeju_id": "CNTS_000000000018421",
+   "name": "한림항"
+  },
+  {
+   "tourapi_id": "2778905",
+   "visitjeju_id": "CNTS_000000000018371",
+   "name": "해맞이해안로"
+  },
+  {
+   "tourapi_id": "3059362",
+   "visitjeju_id": "CNTS_300000000012868",
+   "name": "혼저"
+  },
+  {
+   "tourapi_id": "2767778",
+   "visitjeju_id": "CONT_000000000500704",
+   "name": "황우지해안열두굴"
+  },
+  {
+   "tourapi_id": "2661514",
+   "visitjeju_id": "CNTS_000000000022737",
+   "name": "휴림"
+  },
+  {
+   "tourapi_id": "3061575",
+   "visitjeju_id": "CNTS_200000000007287",
+   "name": "흑돼지거리"
+  }
+ ],
+ "drop": [
+  {
+   "visitjeju_id": "CNTS_300000000015880",
+   "name": "제주 샘주",
+   "why": "제주샘주와 같은 곳이 두 번 올라 있음"
+  }
+ ]
+}
