@@ -6,10 +6,10 @@
 import re
 
 from app.hours.labels import span, to_time
-from app.hours.model import WEEKDAYS, Closures, Hours, HoursRule, Notice, ParsedPlace
+from app.hours.model import WEEKDAYS, Break, Closures, Hours, HoursRule, Notice, ParsedPlace
 
 TIME = r"(\d{1,2}):(\d{2})"
-RANGE = re.compile(rf"{TIME}\s*[~\-]\s*{TIME}")
+RANGE = re.compile(rf"{TIME}\s*[~\-]\s*(?:익일\s*)?{TIME}")
 LAST_ENTRY = re.compile(
     rf"(?:입장\s*마감|마지막\s*주문|주문\s*마감|라스트\s*오더|L\.?\s?O\.?)\s*:?\s*\(?{TIME}"
     rf"|{TIME}\s*\)?\s*(?:입장\s*마감|주문\s*마감)"
@@ -60,6 +60,16 @@ def _days(m: re.Match) -> list[int]:
     return span(WEEKDAYS.index(m.group(1)), WEEKDAYS.index(m.group(2)), 7)
 
 
+def _break_after(rest: str) -> bool:
+    """시간 바로 뒤에 "준비시간" 같은 말이 붙어 그 시간을 가리키는지.
+    "21:00브레이크타임 15:30~17:00" 처럼 그 말 뒤에 시간이 또 나오면 뒤 시간 이야기다."""
+    rest = rest.lstrip()
+    m = BREAK.match(rest)
+    if not m:
+        return False
+    return not RANGE.match(re.sub(r"^[타임\s:()\-]*", "", rest[m.end():]))
+
+
 def parse_hours(text: str | None) -> tuple[Hours, bool]:
     body, _ = split_notes(text)
     if not body:
@@ -76,19 +86,19 @@ def parse_hours(text: str | None) -> tuple[Hours, bool]:
     for m in DAYS.finditer(body):
         events.append((m.start(), "days", _days(m)))
     for m in RANGE.finditer(body):
-        # "휴게시간 12:00~13:00" 이나 "14:00~17:00 준비시간" 은 빼고,
+        # "휴게시간 12:00~13:00" 이나 "14:00~17:00 준비시간" 은 브레이크타임이고,
         # "09:00~18:00(휴게시간 ...)" 처럼 괄호로 뒤에 붙은 설명은 다음 시간 이야기다
         before = body[max(0, m.start() - 8):m.start()]
-        after = body[m.end():m.end() + 6].lstrip()
-        if BREAK.search(before) or BREAK.match(after):
-            continue
-        events.append((m.start(), "range", (to_time(m[1], m[2]), to_time(m[3], m[4]))))
+        kind = "break" if BREAK.search(before) or _break_after(body[m.end():]) else "range"
+        events.append((m.start(), kind, (to_time(m[1], m[2]), to_time(m[3], m[4]))))
     for m in LAST_ENTRY.finditer(body):
         h, mi = (m[1], m[2]) if m[1] else (m[3], m[4])
         events.append((m.start(), "last", to_time(h, mi)))
     events.sort(key=lambda e: e[0])
 
     rules: list[HoursRule] = []
+    # 영업시간보다 먼저 나온 브레이크타임은 다음 규칙에 붙인다
+    waiting: list[Break] = []
     months = weekdays = None
     confident = True
     for _, kind, value in events:
@@ -103,7 +113,11 @@ def parse_hours(text: str | None) -> tuple[Hours, bool]:
                 confident = False
                 continue
             rules.append(HoursRule(months=months, weekdays=weekdays,
-                                   open=value[0], close=value[1]))
+                                   open=value[0], close=value[1], breaks=waiting))
+            waiting = []
+        elif kind == "break":
+            pause = Break(start=value[0], end=value[1])
+            (rules[-1].breaks if rules else waiting).append(pause)
         elif kind == "last" and rules and rules[-1].last_entry is None:
             rules[-1].last_entry = value
 

@@ -52,6 +52,9 @@ def arrange_in_order(tools: MockToolbox, date: dt.date, start_at: dt.time, place
             continue
         if today and start < _m(today.open):
             start = _m(today.open)
+        # 브레이크타임에 도착하면 끝날 때까지 기다린다 (문 열기 전과 같게)
+        if today and (pause := today.break_at(_t(start), _t(start))):
+            start = _m(pause.end)
         meal = None
         if "dinner" in meals:
             skipped.append((p, "저녁 뒤에는 일정을 넣지 않음"))
@@ -74,7 +77,9 @@ def arrange_in_order(tools: MockToolbox, date: dt.date, start_at: dt.time, place
             skipped.append((p, f"입장 마감 {today.last_entry:%H:%M} 지나서 도착 ({_t(start):%H:%M})"))
             continue
         if today and not today.contains(_t(start), _t(end)):
-            skipped.append((p, f"영업시간 안에 못 들름 (도착 {_t(start):%H:%M})"))
+            pause = today.break_at(_t(start), _t(end))
+            why = f"브레이크타임 {pause.start:%H:%M}~{pause.end:%H:%M}에 걸림" if pause else "영업시간 안에 못 들름"
+            skipped.append((p, f"{why} (도착 {_t(start):%H:%M})"))
             continue
         if end > day_end:
             skipped.append((p, f"이날 일정 시간({_t(day_end):%H:%M}까지) 안에 못 끝남"))

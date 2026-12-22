@@ -97,6 +97,18 @@ python scripts/reindex_places.py               # 합쳐진 곳은 소개글이 �
 
 규칙으로 못 찾는 쌍(주소가 동네 이름까지만 있거나 이름 표기가 다른 곳)은 사람이 보고 `data/manual_merge.json`에 적는다. `merge`는 합칠 쌍, `drop`은 뺄 비짓제주 장소다.
 
+## 브레이크타임 넣기
+
+예전에 파싱한 영업시간에는 브레이크타임이 없다. 다시 파싱하지 않고 원문에서 브레이크타임만 읽어 붙인다 (무료):
+
+```bash
+cd ai
+python ../data/scripts/add_breaks.py --dry-run   # 붙일 곳 수만
+python ../data/scripts/add_breaks.py
+```
+
+새로 파싱하는 곳은 `parse_places.py`가 브레이크타임까지 뽑는다.
+
 ## 공영주차장 넣기
 
 공공데이터포털에서 "전국주차장정보표준데이터" 활용신청을 한 뒤:

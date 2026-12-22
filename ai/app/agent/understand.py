@@ -374,6 +374,8 @@ def answer(place: Place | None, topic: Topic, date: dt.date) -> str:
         if hours.open == dt.time(0) and hours.close >= dt.time(23, 59):
             return f"{name}은(는) 늘 열려 있어요."
         text = f"{name} 오늘 {hours.open:%H:%M}~{hours.close:%H:%M} 열어요."
+        if hours.breaks:
+            text += " " + ", ".join(f"{b.start:%H:%M}~{b.end:%H:%M}" for b in hours.breaks) + "은 브레이크타임이에요."
         if hours.last_entry:
             text += f" 입장은 {hours.last_entry:%H:%M}까지예요."
         return text

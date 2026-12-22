@@ -13,7 +13,7 @@ import httpx
 from pydantic import BaseModel
 
 from app.config import settings
-from app.hours.model import Closures, Hours, HoursRule, Notice, NoticeType, ParsedPlace
+from app.hours.model import Break, Closures, Hours, HoursRule, Notice, NoticeType, ParsedPlace
 
 INSTRUCTIONS = """제주 관광지의 이용시간·휴무 원문을 정해진 형식으로 옮긴다.
 
@@ -23,7 +23,7 @@ INSTRUCTIONS = """제주 관광지의 이용시간·휴무 원문을 정해진 �
 3. 시각과 전화문의가 같이 있으면 시각을 쓴다.
 4. 입실/퇴실, 투어 출발 시각처럼 영업시간이 아니면 unknown.
 5. 자정을 넘기면 그대로 (18:00~02:00).
-6. 브레이크타임·휴게시간·준비시간은 영업시간에 넣지 않는다.
+6. 브레이크타임·휴게시간·준비시간은 영업시간을 쪼개지 않고 그 규칙의 breaks 에 적는다.
 7. 명절·1월 1일만 쉬면 weekly_closed 는 빈 목록, other_closures 에 적는다.
    설·추석은 당일과 연휴를 나눈다. "설·추석 연휴" 는 "설 연휴", "추석 연휴".
    연휴라고 안 하면 당일. 원문이 그냥 "명절" 이면 "명절".
@@ -36,6 +36,7 @@ INSTRUCTIONS = """제주 관광지의 이용시간·휴무 원문을 정해진 �
   weekdays 는 원문에 요일마다 시간이 따로 적혀 있을 때만 쓴다.
   휴무일을 빼서 요일을 만들지 않는다 (휴무는 weekly_closed 에만).
   months 는 1~12, weekdays 는 0=월 ... 6=일. "3월~10월" 은 [3,...,10], "토~월" 은 [5,6,0].
+- breaks: 그 규칙 안의 브레이크타임 [{"start": "15:00", "end": "17:00"}]. 없으면 [].
 - 시각은 "HH:MM". last_entry 는 입장 마감·마지막 주문. "30분 전 입장 마감" 이면 닫는 시각에서 뺀다.
 - weekly_closed: 매주 쉬는 요일. 주말은 [5,6].
   매주 쉬는 요일이 없다고 읽히면 [] (연중무휴, 명절만 쉼, 1월 1일만 쉼 등).
@@ -48,12 +49,18 @@ INSTRUCTIONS = """제주 관광지의 이용시간·휴무 원문을 정해진 �
 """
 
 
+class LLMBreak(BaseModel):
+    start: str
+    end: str
+
+
 class LLMRule(BaseModel):
     months: list[int] | None
     weekdays: list[int] | None
     open: str
     close: str
     last_entry: str | None
+    breaks: list[LLMBreak] = []
 
 
 class LLMNotice(BaseModel):
@@ -96,7 +103,10 @@ def to_parsed(out: LLMOutput, hours_text: str | None) -> ParsedPlace:
             hours.rules = [
                 HoursRule(months=r.months, weekdays=r.weekdays, open=_time(r.open),
                           close=_time(r.close),
-                          last_entry=_time(r.last_entry) if r.last_entry else None)
+                          last_entry=_time(r.last_entry) if r.last_entry else None,
+                          # 원문에 없는 브레이크타임은 버린다 (영업시간은 살린다)
+                          breaks=[Break(start=_time(b.start), end=_time(b.end)) for b in r.breaks
+                                  if _in_text(b.start, source) and _in_text(b.end, source)])
                 for r in out.rules
             ]
     weekly = sorted(set(out.weekly_closed)) if out.weekly_closed is not None else None

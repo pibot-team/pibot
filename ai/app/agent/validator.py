@@ -101,11 +101,12 @@ def check_day(day: Day, rainy_hours: set[int] | None = None,
             ))
         else:
             if not today.contains(stop.start, stop.end):
+                pause = today.break_at(stop.start, stop.end)
                 violations.append(Violation(
                     type="outside_hours", date=day.date, stop_id=stop.id,
                     message=(
-                        f"{place.name} 영업시간({today.open:%H:%M}~{today.close:%H:%M}) "
-                        f"밖에 방문"
+                        f"{place.name} 브레이크타임({pause.start:%H:%M}~{pause.end:%H:%M})에 걸침" if pause
+                        else f"{place.name} 영업시간({today.open:%H:%M}~{today.close:%H:%M}) 밖에 방문"
                     ),
                 ))
             elif today.too_late(stop.start):

@@ -9,6 +9,12 @@ NoticeType = Literal["날씨", "조기 마감", "교통·예약", "변동 가능
 WEEKDAYS = "월화수목금토일"
 
 
+class Break(BaseModel):
+    """브레이크타임·휴게·준비시간. 이 사이에는 영업하지 않는다."""
+    start: dt.time
+    end: dt.time
+
+
 class HoursRule(BaseModel):
     # None 이면 해당 조건 없음 (모든 달, 모든 요일)
     months: list[int] | None = None
@@ -18,6 +24,7 @@ class HoursRule(BaseModel):
     close: dt.time
     # 입장 마감, 마지막 주문
     last_entry: dt.time | None = None
+    breaks: list[Break] = Field(default_factory=list)
 
 
 class Hours(BaseModel):

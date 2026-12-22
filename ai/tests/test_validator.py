@@ -1,7 +1,7 @@
 from datetime import date, time
 
 from app.agent.validator import check_day
-from app.hours.model import Hours, HoursRule
+from app.hours.model import Break, Hours, HoursRule
 from app.schemas.itinerary import Day, Leg, Place, Stop
 
 # 2026-11-03 = 화요일
@@ -43,6 +43,14 @@ def test_closed_weekday():
 def test_outside_hours():
     day = Day(date=TUE, stops=[stop("a", time(17), time(19))])
     assert types(check_day(day)) == ["outside_hours"]
+
+
+def test_break_time():
+    rule = HoursRule(open=time(11), close=time(21), breaks=[Break(start=time(15), end=time(17))])
+    p = place("a", hours=Hours(status="known", rules=[rule]))
+    found = check_day(Day(date=TUE, stops=[stop("a", time(14, 30), time(15, 30), place=p)]))
+    assert types(found) == ["outside_hours"] and "브레이크타임(15:00~17:00)" in found[0].message
+    assert check_day(Day(date=TUE, stops=[stop("a", time(17), time(18), place=p)])) == []
 
 
 def test_unknown_hours_is_warning():
