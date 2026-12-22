@@ -32,6 +32,22 @@ def test_rain_only_on_given_side():
     assert tools.rainy_hours(east) == set()
 
 
+def test_rain_only_on_given_date():
+    rainy, dry = dt.date(2026, 11, 14), dt.date(2026, 11, 15)
+    tools = MockToolbox(rain_by_date={rainy: {"east": {9, 10}}})
+    east = t.LatLng(lat=33.45, lng=126.9)
+    assert tools.rainy_hours(east, rainy) == {9, 10}
+    assert tools.rainy_hours(east, dry) == set()
+
+
+def test_date_rain_overrides_whole_trip_rain():
+    day = dt.date(2026, 11, 14)
+    tools = MockToolbox(rain={"east": {14}}, rain_by_date={day: {}})
+    east = t.LatLng(lat=33.45, lng=126.9)
+    assert tools.rainy_hours(east, day) == set()
+    assert tools.rainy_hours(east, dt.date(2026, 11, 15)) == {14}
+
+
 def stop(place_id, stay=60, fixed=None):
     return t.RouteStop(place=place_by_id(place_id), stay_minutes=stay, fixed_start=fixed)
 

@@ -40,9 +40,12 @@ def _add(time: dt.time, minutes: int) -> dt.time:
 
 class MockToolbox:
     def __init__(self, rain: dict[str, set[int]] | None = None,
-                 places: tuple[Place, ...] | None = None):
-        # 예: {"west": {14, 15, 16}} -> 서쪽에 14~16시 비
+                 places: tuple[Place, ...] | None = None,
+                 rain_by_date: dict[dt.date, dict[str, set[int]]] | None = None):
+        # 예: {"west": {14, 15, 16}} -> 여행 내내 서쪽에 14~16시 비
         self.rain = rain or {}
+        # 예: {date(2026, 11, 14): {"east": {9, 10}}} -> 그날만. 있는 날은 rain 대신 이걸 쓴다
+        self.rain_by_date = rain_by_date or {}
         # 없으면 샘플. 테스트는 항상 샘플로 돈다
         self.places = places
 
@@ -61,7 +64,8 @@ class MockToolbox:
         return self.get_travel_time(t.TravelTimeIn(origin=a, dest=b, mode=mode)).minutes
 
     def get_weather(self, req: t.WeatherIn) -> t.WeatherOut:
-        rainy = self.rain.get(side_of(req.point), set())
+        rain = self.rain_by_date.get(req.date, self.rain)
+        rainy = rain.get(side_of(req.point), set())
         return t.WeatherOut(hours=[
             t.HourlyWeather(hour=h, rain_prob=80 if h in rainy else 10,
                             rain_mm=3.0 if h in rainy else 0.0)

@@ -27,8 +27,18 @@ def load(name: str) -> list[dict]:
     return json.loads((EVAL_DIR / name).read_text())
 
 
-def toolbox(rain: dict | None) -> MockToolbox:
-    return MockToolbox(rain={side: set(hours) for side, hours in (rain or {}).items()})
+# 장소가 이 수 이하인 날은 거의 빈 날로 센다 (하루 종일 비 와서 식당만 남는 날 등)
+THIN_DAY_STOPS = 2
+
+
+def _sides(rain: dict | None) -> dict[str, set[int]]:
+    return {side: set(hours) for side, hours in (rain or {}).items()}
+
+
+def toolbox(rain: dict | None, rain_by_date: dict | None = None) -> MockToolbox:
+    """rain 은 여행 내내, rain_by_date 는 {"2026-11-14": {"east": [9, 10]}} 처럼 그날만."""
+    by_date = {dt.date.fromisoformat(d): _sides(r) for d, r in (rain_by_date or {}).items()}
+    return MockToolbox(rain=_sides(rain), rain_by_date=by_date)
 
 
 def _rate(n: int, total: int) -> float | None:
@@ -36,18 +46,20 @@ def _rate(n: int, total: int) -> float | None:
 
 
 def eval_trips(requests: list[dict]) -> dict:
-    days = days_with_error = 0
+    days = days_with_error = thin_days = 0
     errors: Counter = Counter()
     warnings: Counter = Counter()
     per_request = []
 
     for raw in requests:
-        req = t.TripRequest(**{k: v for k, v in raw.items() if k not in ("id", "rain")})
-        out = run_planning(req, toolbox(raw.get("rain")))
+        req = t.TripRequest(**{k: v for k, v in raw.items() if k not in ("id", "rain", "rain_by_date")})
+        out = run_planning(req, toolbox(raw.get("rain"), raw.get("rain_by_date")))
 
         error_dates = {v.date for v in out.violations if v.severity == "error" and v.date}
         days += len(out.trip.days)
         days_with_error += sum(1 for d in out.trip.days if d.date in error_dates)
+        thin = sum(1 for d in out.trip.days if len(d.stops) <= THIN_DAY_STOPS)
+        thin_days += thin
         for v in out.violations:
             (errors if v.severity == "error" else warnings)[v.type] += 1
 
@@ -60,6 +72,7 @@ def eval_trips(requests: list[dict]) -> dict:
             "cost": cost,
             "errors": sum(1 for v in out.violations if v.severity == "error"),
             "warnings": sum(1 for v in out.violations if v.severity == "warning"),
+            "thin_days": thin,
         })
 
     return {
@@ -68,6 +81,7 @@ def eval_trips(requests: list[dict]) -> dict:
         "days_with_error": days_with_error,
         "stops_per_day": round(sum(r["stops"] for r in per_request) / days, 2) if days else None,
         "violation_rate": _rate(days_with_error, days),
+        "thin_days": thin_days,
         "errors_by_type": dict(errors.most_common()),
         "warnings_by_type": dict(warnings.most_common()),
         "per_request": per_request,
@@ -91,7 +105,7 @@ def eval_gaps(cases: list[dict]) -> dict:
     per_case = []
 
     for raw in cases:
-        tools = toolbox(raw.get("rain"))
+        tools = toolbox(raw.get("rain"), raw.get("rain_by_date"))
         req = _gap_request(raw)
         out = fill_gap(req, tools)
         nxt = req.next_stop.place if req.next_stop else None
@@ -148,6 +162,7 @@ def report(result: dict) -> str:
         ("하루 평균 장소", trips["stops_per_day"]),
         ("오류 있는 날", trips["days_with_error"]),
         ("위반률", trips["violation_rate"]),
+        (f"장소 {THIN_DAY_STOPS}곳 이하인 날", trips["thin_days"]),
         ("오류 유형", _counts(trips["errors_by_type"])),
         ("경고 유형", _counts(trips["warnings_by_type"])),
         ("빈틈 케이스", gaps["cases"]),
