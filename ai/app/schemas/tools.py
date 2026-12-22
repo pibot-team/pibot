@@ -158,7 +158,6 @@ class TripRequest(BaseModel):
     end_date: dt.date
     mode: TravelMode = "car"
     travelers: int = 1
-    budget: int | None = None
     preferences: list[str] = Field(default_factory=list)
     pace: Literal["relaxed", "normal", "packed"] = "normal"
     start_point: LatLng | None = None

@@ -65,7 +65,6 @@ class PlanState(TypedDict):
     trip: Trip | None
     violations: list[Violation]
     attempts: int
-    free_only: bool  # 예산 넘은 뒤로는 무료 장소로만 다시 채운다
     # 다시 고를 때 날짜별로 알려 줄 문제 (검사 결과, 넣지 못한 장소)
     feedback: dict[dt.date, list[str]]
     # 순서 모드에서 순서대로 넣다가 못 넣은 장소. 있으면 빼고 다시 고른다
@@ -80,7 +79,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
     places = tools.all_places()
     by_id = {p.id: p for p in places}
 
-    def candidates(req, area, used, excluded, meal, free_only=False, rainy=False):
+    def candidates(req, area, used, excluded, meal, rainy=False):
         """취향 점수 순. 점수가 같으면 비 올 때 실내 먼저, 영업시간 아는 곳 먼저."""
         query = " ".join(req.preferences)
         hits = search_places(t.SearchPlacesIn(query=query, limit=len(places)), places).hits
@@ -93,7 +92,6 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
             and h.place.name.replace(" ", "") not in used_names
             and is_meal(h.place) == meal
             and not on_island(h.place)
-            and not (free_only and h.place.fee)
         ]
         hits.sort(key=lambda h: (-h.score, RAIN_ORDER[h.place.indoor] if rainy else 0,
                                  h.place.hours is None))
@@ -120,10 +118,10 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
             if win.empty or (n_sights >= n and n_meals >= win.lunch + win.dinner):
                 picks[date] = keep if not win.empty else []
                 continue
-            pool = candidates(req, area, used, excluded, meal=False, free_only=state["free_only"])
+            pool = candidates(req, area, used, excluded, meal=False)
             rainy = tools.rainy_hours(_center(pool[:SIGHT_CANDIDATES]), date) if pool else set()
             sights = _few_cafes(candidates(req, area, used, excluded, meal=False,
-                                           free_only=state["free_only"], rainy=bool(rainy)))[:SIGHT_CANDIDATES]
+                                           rainy=bool(rainy)))[:SIGHT_CANDIDATES]
             all_meals = candidates(req, area, used, excluded, meal=True)
             meals = all_meals[:MEAL_CANDIDATES]
             # 점심 후보와 겹쳐도 된다. 같은 곳을 두 끼 넣지 않는 건 고를 때 막는다
@@ -198,7 +196,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
                 feedback.setdefault(date, []).append(
                     f"시간·영업시간이 안 맞아 넣지 못함: {', '.join(names)}")
         trip = Trip(region=req.region, start_date=req.start_date, end_date=req.end_date,
-                    mode=req.mode, budget=req.budget, days=days)
+                    mode=req.mode, days=days)
         return {"trip": trip, "feedback": feedback, "unplaced": unplaced, "dropped": dropped}
 
     def validate(state: PlanState) -> dict:
@@ -216,7 +214,6 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
         excluded = set(state["excluded"]) | state["dropped"]
         # 순서 때문에 못 넣은 곳은 장소 탓이 아니라서 제외하지 않고 일정에서만 뺀다 (순서 바꿔 다시 고를 수 있게)
         picks = {d: [p for p in ps if p.id not in state["unplaced"]] for d, ps in state["picks"].items()}
-        free_only = state["free_only"]
         feedback = {d: list(msgs) for d, msgs in state["feedback"].items()}
         for v in state["violations"]:
             if v.severity != "error":
@@ -225,21 +222,8 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
                 feedback.setdefault(v.date, []).append(v.message)
             if v.stop_id:
                 excluded.add(v.stop_id)
-            elif v.type == "budget":
-                free_only = True
-                # 식당은 구역마다 하나뿐이라 빼면 점심을 다시 못 채움. 식당 말고 비싼 곳을 뺀다
-                chosen = [p for ps in picks.values() for p in ps]
-                over = sum(p.fee or 0 for p in chosen) - state["req"].budget
-                paid = sorted((p for p in chosen
-                               if not is_meal(p) and (p.fee or 0) > 0),
-                              key=lambda p: p.fee, reverse=True)
-                for p in paid:
-                    if over <= 0:
-                        break
-                    excluded.add(p.id)
-                    over -= p.fee
         picks = {d: [p for p in ps if p.id not in excluded] for d, ps in picks.items()}
-        return {"picks": picks, "excluded": excluded, "free_only": free_only,
+        return {"picks": picks, "excluded": excluded,
                 "feedback": feedback, "attempts": state["attempts"] + 1}
 
     def route(state: PlanState) -> str:
@@ -266,7 +250,7 @@ def run_planning(req: t.TripRequest, tools: MockToolbox, selector: Selector = ru
     graph = build_planning_graph(tools, selector, max_replan, rounds)
     state = graph.invoke({
         "req": req, "picks": {}, "excluded": set(), "trip": None,
-        "violations": [], "attempts": 0, "free_only": False, "feedback": {}, "unplaced": set(), "dropped": set(),
+        "violations": [], "attempts": 0, "feedback": {}, "unplaced": set(), "dropped": set(),
     })
     return t.PlanTripOut(trip=state["trip"], violations=state["violations"])
 

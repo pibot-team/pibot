@@ -1271,17 +1271,6 @@
             "title": "Mode",
             "default": "car"
           },
-          "budget": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Budget"
-          },
           "days": {
             "items": {
               "$ref": "#/components/schemas/Day"
@@ -1393,17 +1382,6 @@
             "type": "integer",
             "title": "Travelers",
             "default": 1
-          },
-          "budget": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Budget"
           },
           "preferences": {
             "items": {
@@ -1703,7 +1681,6 @@
               "hours_unknown",
               "travel_time",
               "rain_outdoor",
-              "budget",
               "invalid_time",
               "missing_meal",
               "no_parking",

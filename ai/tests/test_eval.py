@@ -18,8 +18,7 @@ def test_run_small_set(tmp_path):
     trips, gaps = result["trips"], result["gaps"]
 
     assert trips["requests"] == 3
-    assert {"days", "violation_rate", "errors_by_type", "warnings_by_type",
-            "over_budget"} <= set(trips)
+    assert {"days", "violation_rate", "errors_by_type", "warnings_by_type"} <= set(trips)
     assert 0 <= trips["violation_rate"] <= 1
     assert gaps["cases"] == 3
     assert {"on_time_rate", "empty_cases"} <= set(gaps)

@@ -36,7 +36,7 @@ def _rate(n: int, total: int) -> float | None:
 
 
 def eval_trips(requests: list[dict]) -> dict:
-    days = days_with_error = over_budget = budgeted = 0
+    days = days_with_error = 0
     errors: Counter = Counter()
     warnings: Counter = Counter()
     per_request = []
@@ -52,9 +52,6 @@ def eval_trips(requests: list[dict]) -> dict:
             (errors if v.severity == "error" else warnings)[v.type] += 1
 
         cost = sum(s.cost for d in out.trip.days for s in d.stops)
-        if req.budget is not None:
-            budgeted += 1
-            over_budget += cost > req.budget
 
         per_request.append({
             "id": raw["id"],
@@ -73,8 +70,6 @@ def eval_trips(requests: list[dict]) -> dict:
         "violation_rate": _rate(days_with_error, days),
         "errors_by_type": dict(errors.most_common()),
         "warnings_by_type": dict(warnings.most_common()),
-        "budget_requests": budgeted,
-        "over_budget": over_budget,
         "per_request": per_request,
     }
 
@@ -155,7 +150,6 @@ def report(result: dict) -> str:
         ("위반률", trips["violation_rate"]),
         ("오류 유형", _counts(trips["errors_by_type"])),
         ("경고 유형", _counts(trips["warnings_by_type"])),
-        ("예산 초과", f"{trips['over_budget']} / {trips['budget_requests']}"),
         ("빈틈 케이스", gaps["cases"]),
         ("추천 수", gaps["suggestions"]),
         ("정시율", gaps["on_time_rate"]),

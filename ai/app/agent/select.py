@@ -172,8 +172,7 @@ def _line(p: Place, center: tuple[float, float] | None = None) -> str:
 def prompt(req: t.TripRequest, days: list[DayAsk], ordered: bool = False) -> str:
     lines = [
         INSTRUCTIONS + (ORDER_INSTRUCTIONS if ordered else ""),
-        f"취향: {', '.join(req.preferences) or '없음'} / 강도: {PACE[req.pace]}"
-        + (f" / 입장료 예산 {req.budget:,}원" if req.budget else ""),
+        f"취향: {', '.join(req.preferences) or '없음'} / 강도: {PACE[req.pace]}",
         "후보 형식: id | 이름 | 분류 | 실내외 | 영업시간 | 요금 | 태그" + (" | 위치" if ordered else ""),
     ]
     for d in days:

@@ -1,8 +1,8 @@
 from datetime import date, time
 
-from app.agent.validator import check_day, check_trip
+from app.agent.validator import check_day
 from app.hours.model import Hours, HoursRule
-from app.schemas.itinerary import Day, Leg, Place, Stop, Trip
+from app.schemas.itinerary import Day, Leg, Place, Stop
 
 # 2026-11-03 = 화요일
 TUE = date(2026, 11, 3)
@@ -56,12 +56,6 @@ def test_outdoor_in_rain():
     day = Day(date=TUE, stops=[stop("a", time(14), time(15), place=place("a", indoor="outdoor"))])
     assert types(check_day(day, rainy_hours={14, 15})) == ["rain_outdoor"]
     assert check_day(day, rainy_hours={9}) == []
-
-
-def test_budget():
-    trip = Trip(region="jeju", start_date=TUE, end_date=TUE, budget=10000,
-                days=[Day(date=TUE, stops=[stop("a", time(10), time(11), cost=15000)])])
-    assert types(check_trip(trip)) == ["budget"]
 
 
 def test_overlapping_stops():
