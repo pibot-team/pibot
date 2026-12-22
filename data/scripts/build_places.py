@@ -9,6 +9,7 @@
 같은 장소는 이름이 같거나 한쪽이 다른 쪽에 들어가고, 거리 150m 이내, 종류가 맞을 때로 본다.
 비짓제주 좌표가 틀린 곳이 있어서, 이름이 똑같고 주소(도로명+번호나 동리+번지)가 겹치면 거리와 상관없이 같은 곳으로 본다.
 좌표는 TourAPI 것을 쓴다. 전에 따로 넣었던 비짓제주 장소가 합쳐지면 그 행은 지운다.
+규칙으로 못 찾는 쌍과 뺄 비짓제주 장소는 사람이 보고 data/manual_merge.json 에 적어 두고, 그 목록을 먼저 따른다.
 합친 장소는 TourAPI 의 영업시간·주차 등에 비짓제주 소개글·태그를 붙인다.
 이미 있는 장소는 덮어쓴다. id 는 DB 가 붙이고, 파싱해 둔 영업시간 칸은 건드리지 않는다.
 영업시간·휴무 원문이 바뀐 곳은 parsed_by 를 비워서 parse_places.py 가 다시 파싱하게 한다.
@@ -33,6 +34,7 @@ from app.config import settings
 from app.tools.tourapi import place_row
 
 RAW = Path(__file__).resolve().parents[1] / "raw"
+MANUAL = json.loads((RAW.parent / "manual_merge.json").read_text(encoding="utf-8"))
 MAX_DIST_M = 150
 # 비짓제주 종류 -> 같은 곳으로 볼 수 있는 TourAPI contenttypeid
 SAME_KIND = {"음식점": {39}, "쇼핑": {38}, "관광지": {12, 14, 28}}
@@ -92,13 +94,18 @@ def meters(a: tuple[float, float], b: tuple[float, float]) -> float:
 
 
 def match(tour: list[dict], vj: list[dict]) -> dict[str, str]:
-    """TourAPI id -> 비짓제주 id. 한쪽에 하나씩만 짝지어서 가까운 것부터 정한다."""
+    """TourAPI id -> 비짓제주 id. 한쪽에 하나씩만 짝지어서 사람이 정한 것, 가까운 것 순으로 정한다."""
+    tour_ids, vj_ids = {t["contentid"] for t in tour}, {v["id"] for v in vj}
+    pairs = [
+        (-1, 0.0, m["tourapi_id"], m["visitjeju_id"])
+        for m in MANUAL["merge"]
+        if m["tourapi_id"] in tour_ids and m["visitjeju_id"] in vj_ids
+    ]
     grid = defaultdict(list)
     for t in tour:
         lat, lng = float(t["mapy"]), float(t["mapx"])
         grid[int(lat / 0.005), int(lng / 0.005)].append((t, lat, lng))
 
-    pairs = []
     for v in vj:
         kx, ky = int(v["lat"] / 0.005), int(v["lng"] / 0.005)
         nv = norm(v["name"])
@@ -150,6 +157,7 @@ def build_rows() -> tuple[list[dict], list[dict], list[str]]:
     # 0,0 으로 온 곳도 있다. 다만 주소로는 TourAPI 장소와 합칠 수 있어서 짝 찾기에는 쓴다
     vj = [v for v in vj_all if v["lat"] is not None and v["lng"] is not None]
     no_coord = [v["id"] for v in vj_all if not v["lat"] or not v["lng"]]
+    no_coord += [d["visitjeju_id"] for d in MANUAL["drop"]]
     vj_by_id = {v["id"]: v for v in vj}
     linked = match(tour, vj)
 
@@ -182,7 +190,7 @@ def build_rows() -> tuple[list[dict], list[dict], list[str]]:
 def main(dry_run: bool) -> None:
     tour_rows, vj_rows, no_coord = build_rows()
     merged = sum(1 for r in tour_rows if r["visitjeju_id"])
-    print(f"TourAPI {len(tour_rows)}곳 (비짓제주와 합침 {merged}곳), 비짓제주만 {len(vj_rows)}곳, 좌표 없어 뺀 곳 {len(no_coord)}곳")
+    print(f"TourAPI {len(tour_rows)}곳 (비짓제주와 합침 {merged}곳), 비짓제주만 {len(vj_rows)}곳, 좌표 없거나 목록에서 뺀 곳 {len(no_coord)}곳")
     if dry_run:
         return
     linked_vj = [r["visitjeju_id"] for r in tour_rows if r["visitjeju_id"]]
@@ -195,7 +203,7 @@ def main(dry_run: bool) -> None:
         gone = conn.execute(
             "DELETE FROM places WHERE tourapi_id IS NULL AND visitjeju_id = ANY(%s) RETURNING name", (no_coord,)
         ).fetchall()
-        print(f"좌표가 없어 지운 비짓제주 행 {len(gone)}곳 {[r[0] for r in gone]}")
+        print(f"좌표가 없거나 목록에서 뺀 비짓제주 행 {len(gone)}곳 {[r[0] for r in gone]}")
         for row in tour_rows:
             conn.execute(upsert_sql(TOUR_COLUMNS, "tourapi_id"), row | {"raw": Jsonb(row["raw"])})
         for row in vj_rows:

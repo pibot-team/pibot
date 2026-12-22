@@ -95,6 +95,8 @@ python ../data/scripts/build_places.py         # 합쳐진 비짓제주 행은 �
 python scripts/reindex_places.py               # 합쳐진 곳은 소개글이 붙어서 다시 색인
 ```
 
+규칙으로 못 찾는 쌍(주소가 동네 이름까지만 있거나 이름 표기가 다른 곳)은 사람이 보고 `data/manual_merge.json`에 적는다. `merge`는 합칠 쌍, `drop`은 뺄 비짓제주 장소다.
+
 ## 공영주차장 넣기
 
 공공데이터포털에서 "전국주차장정보표준데이터" 활용신청을 한 뒤:
