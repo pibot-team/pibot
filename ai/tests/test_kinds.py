@@ -94,3 +94,16 @@ def test_ferry_request_is_answered_and_counted():
     # 섬을 보기만 하는 말은 아니다
     assert ferry.asked_island("비양도 보이는 카페 추천해줘") is None
     assert ferry.counts() == {"우도": 1, "가파도": 1}
+
+
+def test_not_sight_names():
+    from app.agent.kinds import not_sight
+    from app.schemas.itinerary import Place
+
+    def place(name, category="관광지"):
+        return Place(id=name, name=name, category=category, lat=33.4, lng=126.5)
+
+    for name in ("제이제이 필라테스요가", "낙산약국", "한림동물병원", "킹스짐", "몽story애견미용실"):
+        assert not_sight(place(name)), name
+    for name in ("올리브영 제주한라병원점", "방주교회", "이안도자공방", "본태박물관"):
+        assert not not_sight(place(name)), name

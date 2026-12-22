@@ -3,6 +3,8 @@
 DB(관광공사) 분류는 카페도 '음식점'이다. 카페는 점심이 아니라 관광지처럼 일정 칸 하나로 쓴다.
 """
 
+import re
+
 from app.schemas.itinerary import Place
 
 MEAL_CATEGORY = "음식점"
@@ -48,9 +50,18 @@ def on_island(p: Place) -> bool:
     return island_of(p) is not None
 
 
+# 관광 데이터에 섞인 생활 시설. 일정 자동 후보에서 뺀다 (데이터는 남김). 12/22 사용자가 고른 범위:
+# 병원·의원·약국, 애견 미용·호텔, 운동 시설. "올리브영 제주한라병원점" 같은 지점 이름은 빼지 않는다
+NOT_SIGHT = re.compile(r"병원(?!점)|의원|약국|치과|애견미용|애견호텔|미용실|필라테스|헬스|피트니스|크로스핏|짐$|짐\s")
+
+
+def not_sight(p: Place) -> bool:
+    return p.category != MEAL_CATEGORY and bool(NOT_SIGHT.search(p.name))
+
+
 def new_pick_ok(p: Place) -> bool:
-    """재계획·빈 시간에 새로 추천해도 되는 곳. 섬과 입구 확인이 필요한 곳은 뺀다 (이미 일정에 있으면 그대로)."""
-    return not on_island(p) and not p.access_check
+    """재계획·빈 시간에 새로 추천해도 되는 곳. 섬, 입구 확인이 필요한 곳, 생활 시설은 뺀다 (이미 일정에 있으면 그대로)."""
+    return not on_island(p) and not p.access_check and not not_sight(p)
 
 
 def kind(p: Place) -> str:
