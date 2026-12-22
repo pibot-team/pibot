@@ -6,9 +6,10 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from app.agent.kinds import is_cafe, is_meal, on_island
+from app.agent.kinds import is_cafe, is_meal, not_sight, on_island
 from app.agent.order import arrange_in_order
 from app.agent.rain import RAIN_ORDER
+from app.agent.rain_swap import swap_rain
 from app.agent.search import search_places
 from app.agent.select import DayAsk, Selector, rule_select
 from app.agent.validator import check_trip
@@ -92,6 +93,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
             and h.place.name.replace(" ", "") not in used_names
             and is_meal(h.place) == meal
             and not on_island(h.place)
+            and not not_sight(h.place)
         ]
         hits.sort(key=lambda h: (-h.score, RAIN_ORDER[h.place.indoor] if rainy else 0,
                                  h.place.hours is None))
@@ -201,11 +203,7 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
 
     def validate(state: PlanState) -> dict:
         trip = state["trip"]
-        rainy = {
-            day.date: tools.rainy_hours(_center([s.place for s in day.stops]), day.date)
-            for day in trip.days if day.stops
-        }
-        violations = check_trip(trip, rainy)
+        violations = check_trip(trip, _rainy(trip))
         if rounds is not None:
             rounds.append((trip, violations))
         return {"violations": violations}
@@ -226,10 +224,25 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
         return {"picks": picks, "excluded": excluded,
                 "feedback": feedback, "attempts": state["attempts"] + 1}
 
+    def _rainy(trip: Trip) -> dict[dt.date, set[int]]:
+        return {day.date: tools.rainy_hours(_center([s.place for s in day.stops]), day.date)
+                for day in trip.days if day.stops}
+
+    def rain_fix(state: PlanState) -> dict:
+        """고칠 기회를 다 쓰고도 비 오는 실외가 남은 날만, 근처 실내로 바꾸거나 뺀다"""
+        rainy = _rainy(state["trip"])
+        trip = swap_rain(state["trip"], rainy, state["req"], tools, places)
+        violations = check_trip(trip, _rainy(trip))
+        if rounds is not None:
+            rounds.append((trip, violations))
+        return {"trip": trip, "violations": violations}
+
     def route(state: PlanState) -> str:
         errors = [v for v in state["violations"] if v.severity == "error"]
-        if (not errors and not state["unplaced"] and not state["dropped"]) or state["attempts"] >= max_replan:
+        if not errors and not state["unplaced"] and not state["dropped"]:
             return END
+        if state["attempts"] >= max_replan:
+            return "rain_fix" if any(v.type == "rain_outdoor" for v in errors) else END
         return "fix"
 
     graph = StateGraph(PlanState)
@@ -237,10 +250,12 @@ def build_planning_graph(tools: MockToolbox, selector: Selector = rule_select,
     graph.add_node("arrange", arrange)
     graph.add_node("validate", validate)
     graph.add_node("fix", fix)
+    graph.add_node("rain_fix", rain_fix)
     graph.add_edge(START, "select")
     graph.add_edge("select", "arrange")
     graph.add_edge("arrange", "validate")
-    graph.add_conditional_edges("validate", route, ["fix", END])
+    graph.add_conditional_edges("validate", route, ["fix", "rain_fix", END])
+    graph.add_edge("rain_fix", END)
     graph.add_edge("fix", "select")
     return graph.compile()
 
