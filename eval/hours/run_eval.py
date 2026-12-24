@@ -53,14 +53,32 @@ def compare(pred: ParsedPlace, ans: ParsedPlace) -> dict[str, bool]:
     }
 
 
+# 라벨 id 는 예전 장소 id ("tour:<관광공사 id>"). 지금 DB 장소 id 는 합치면서 바뀌어서 관광공사 id 칸으로 찾는다
+SOURCE_COLUMN = {"tour": "tourapi_id"}
+
+
+def load_texts(conn, label_ids: list[str]) -> dict[str, tuple]:
+    texts = {}
+    for src, col in SOURCE_COLUMN.items():
+        keys = {i.partition(":")[2]: i for i in label_ids if i.startswith(src + ":")}
+        if not keys:
+            continue
+        for key, hours_text, rest_text in conn.execute(
+            f"SELECT {col}, hours_text, rest_text FROM places WHERE {col} = ANY(%s)", [list(keys)],
+        ):
+            texts[keys[key]] = (hours_text, rest_text)
+    return texts
+
+
 def main(split: str, method: str, show: bool, limit: int | None = None):
     with open(HERE / f"labels_{split}.csv") as f:
         rows = list(csv.DictReader(f))[:limit]
     with psycopg.connect(settings.database_url) as conn:
-        texts = dict(conn.execute(
-            "SELECT id, (hours_text, rest_text) FROM places WHERE id = ANY(%s)",
-            [[r["id"] for r in rows]],
-        ).fetchall())
+        texts = load_texts(conn, [r["id"] for r in rows])
+    missing = [r["id"] for r in rows if r["id"] not in texts]
+    if missing:
+        print(f"DB에 없는 라벨 {len(missing)}건은 건너뜀: {', '.join(missing)}")
+        rows = [r for r in rows if r["id"] in texts]
 
     kind, _, target = method.partition(":")
     provider, _, model = target.partition(":")
